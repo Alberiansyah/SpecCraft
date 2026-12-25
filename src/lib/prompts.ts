@@ -137,6 +137,36 @@ export const DESIGN_PRESETS: { id: string; label: string; desc: string; guide: s
     desc: "Tombol sentuh lega (≥44px), hirarki langkah jelas, bahasa membumi, kontras tinggi di luar ruangan",
     guide: "Aesthetic: Clean Consumer / Field-Ready. High-legibility daylight palette, large tap targets (min 44x44px), unmistakable primary CTA per screen, plain domain language, forgiving error recovery.",
   },
+  {
+    id: "technical-blueprint",
+    label: "Technical Blueprint (Drafting Paper / Cobalt)",
+    desc: "Kertas gambar teknik: grid halus, garis kobalt hairline, anotasi mono, cap/stempel — untuk tool rekayasa & data",
+    guide: "Aesthetic: Technical Blueprint / Drafting Sheet. Warm parchment drafting-paper background with a fine cobalt grid, #1E4E79 cobalt hairline rules and frames, monospace annotations/dimension labels, boxed stamped metadata, sharp rectangular corners, flat colors, zero gradients/shadows.",
+  },
+  {
+    id: "editorial-bold",
+    label: "Editorial Bold (Swiss / Zine)",
+    desc: "Tipografi display serif besar, kontras hitam-ivory, grid asimetris, satu blok aksen solid — untuk media & konten",
+    guide: "Aesthetic: Editorial Bold / Swiss-Zine. Ivory/off-white background, ink-black type with oversized serif display headlines, asymmetric grid layout, thick rules, one solid accent block (vermilion/red), flat colors only, no shadows or gradients.",
+  },
+  {
+    id: "refined-dark",
+    label: "Refined Dark (Charcoal + Champagne)",
+    desc: "Charcoal dalam, aksen champagne redup, serif elegan, hairline halus — untuk produk premium, finansial & hospitality",
+    guide: "Aesthetic: Refined Dark / Premium. Deep charcoal (#141210) surfaces, muted champagne-gold accent (#C8A96A), refined serif headings, generous spacing, thin metallic hairlines, restrained palette with no neon, glow or bright saturated colors.",
+  },
+  {
+    id: "playful-warm",
+    label: "Playful Warm (Consumer Delight)",
+    desc: "Warna hangat ceria solid, sudut membulat besar, tipografi tebal ramah, badge stiker — untuk edukasi, F&B & komunitas",
+    guide: "Aesthetic: Playful Warm / Consumer Delight. Warm cream or sunny background, solid saturated coral/teal/yellow blocks (never gradients), generously rounded corners, chunky friendly sans headings, sticker-style badges, clear large CTAs, cheerful yet organized.",
+  },
+  {
+    id: "terminal-mono",
+    label: "Terminal Mono (Developer Utility)",
+    desc: "Latar gelap pekat, tipografi mono, aksen hijau fosfor, motif prompt `$` — untuk tool developer, CLI & internal teknis",
+    guide: "Aesthetic: Terminal Mono / Developer Utility. Near-black green-tinted background (#0B0F0C), monospace-first typography, phosphor green or amber text accents, `$` prompt-prefix motifs, box-drawing hairlines, square corners, dense but legible, no rounded cards, no gradients.",
+  },
 ];
 
 /** System prompt untuk PRD PERUBAHAN KECIL — perubahan terfokus pada produk yang sudah jadi (9 section). */

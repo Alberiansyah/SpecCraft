@@ -20,25 +20,81 @@ export interface PrdMetrics {
   qualityScore: number;
 }
 
-const CHECK_LABEL: Record<string, { label: string; sectionHint?: string }> = {
-  sections_complete: { label: "Kelengkapan 15 section", sectionHint: "" },
-  feature_checks: { label: "Kelengkapan 11 section fitur", sectionHint: "" },
-  change_checks: { label: "Kelengkapan 9 section delta", sectionHint: "" },
-  criteria_present: { label: "Acceptance criteria terukur", sectionHint: "sec-7" },
-  no_empty_sections: { label: "Tidak ada section kosong", sectionHint: "" },
-  diagrams_present: { label: "Diagram Mermaid", sectionHint: "sec-9" },
-  req_ids_present: { label: "ID Requirement (F/REQ/US)", sectionHint: "sec-7" },
-  ui_states_present: { label: "UI States (empty/loading/error)", sectionHint: "sec-11" },
-  questions_max5: { label: "Pertanyaan terbuka ≤ 5", sectionHint: "sec-15" },
-  opinion_words: { label: "Tanpa kata opini kabur", sectionHint: "sec-7" },
-  source_leakage: { label: "Bebas bocor proyek sumber", sectionHint: "sec-1" },
-  env_vars_present: { label: "Environment Variables", sectionHint: "sec-10" },
-  deployment_topology_present: { label: "Deployment & CI/CD", sectionHint: "sec-10" },
-  seed_data_present: { label: "Seed Data & Akun Demo", sectionHint: "sec-14" },
+const CHECK_LABEL: Record<string, string> = {
+  sections_complete: "Kelengkapan 15 section",
+  feature_checks: "Kelengkapan 11 section fitur",
+  change_checks: "Kelengkapan 9 section delta",
+  criteria_present: "Acceptance criteria terukur",
+  no_empty_sections: "Tidak ada section kosong",
+  diagrams_present: "Diagram Mermaid",
+  req_ids_present: "ID Requirement (F/REQ/US)",
+  ui_states_present: "UI States (empty/loading/error)",
+  questions_max5: "Pertanyaan terbuka ≤ 5",
+  opinion_words: "Tanpa kata opini kabur",
+  source_leakage: "Bebas bocor proyek sumber",
+  env_vars_present: "Environment Variables",
+  deployment_topology_present: "Deployment & CI/CD",
+  seed_data_present: "Seed Data & Akun Demo",
 };
+
+function sectionHintFor(checkKey: string, kind: "new" | "feature" | "change"): string | undefined {
+  if (kind === "feature") {
+    switch (checkKey) {
+      case "criteria_present":
+      case "req_ids_present":
+      case "opinion_words":
+        return "sec-6";
+      case "diagrams_present":
+        return "sec-7";
+      case "env_vars_present":
+        return "sec-8";
+      case "ui_states_present":
+        return "sec-9";
+      case "deployment_topology_present":
+      case "seed_data_present":
+      case "questions_max5":
+        return "sec-11";
+      default:
+        return undefined;
+    }
+  }
+  if (kind === "change") {
+    switch (checkKey) {
+      case "criteria_present":
+      case "opinion_words":
+        return "sec-6";
+      case "questions_max5":
+        return "sec-9";
+      default:
+        return undefined;
+    }
+  }
+  switch (checkKey) {
+    case "source_leakage":
+      return "sec-1";
+    case "criteria_present":
+    case "req_ids_present":
+    case "opinion_words":
+      return "sec-7";
+    case "diagrams_present":
+      return "sec-9";
+    case "env_vars_present":
+    case "deployment_topology_present":
+      return "sec-10";
+    case "ui_states_present":
+      return "sec-11";
+    case "seed_data_present":
+      return "sec-14";
+    case "questions_max5":
+      return "sec-15";
+    default:
+      return undefined;
+  }
+}
 
 export default function InspectorRail({
   mode,
+  prdKind = "new",
   validations,
   metrics,
   preflight,
@@ -54,6 +110,7 @@ export default function InspectorRail({
   crImpactedFiles,
 }: {
   mode: "master" | "delta";
+  prdKind?: "new" | "feature" | "change";
   validations: ValidationItem[];
   metrics: PrdMetrics | null;
   preflight: PreflightResult | null;
@@ -217,7 +274,8 @@ export default function InspectorRail({
             {validations.length > 0 && (
               <ul className="space-y-1">
                 {validations.map((v) => {
-                  const meta = CHECK_LABEL[v.check_key] ?? { label: v.check_key };
+                  const label = CHECK_LABEL[v.check_key] ?? v.check_key;
+                  const sectionHint = sectionHintFor(v.check_key, prdKind);
                   const icon =
                     v.status === "pass" ? (
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--safe-ink)" }} strokeWidth={1.75} />
@@ -226,18 +284,18 @@ export default function InspectorRail({
                     ) : (
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--warn-ink)" }} strokeWidth={1.75} />
                     );
-                  const canJump = Boolean(meta.sectionHint);
+                  const canJump = Boolean(sectionHint);
                   return (
                     <li key={v.check_key}>
                       <button
                         type="button"
-                        onClick={() => meta.sectionHint && onJumpSection(meta.sectionHint)}
+                        onClick={() => sectionHint && onJumpSection(sectionHint)}
                         className={`w-full flex items-center gap-2 px-2 py-1 rounded-tag text-left text-[12px] transition-colors ${canJump ? "hover:bg-subtle cursor-pointer" : "cursor-default"}`}
                         style={{ color: "var(--ink-secondary)" }}
                         title={canJump ? "Klik untuk lompat ke section terkait" : undefined}
                       >
                         {icon}
-                        <span className="flex-1 truncate">{meta.label}</span>
+                        <span className="flex-1 truncate">{label}</span>
                         {canJump && <ArrowUpRight className="w-3 h-3 opacity-40 shrink-0" strokeWidth={1.5} />}
                       </button>
                     </li>

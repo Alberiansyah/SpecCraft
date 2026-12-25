@@ -2,23 +2,35 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Command, LayoutGrid, BookTemplate, Settings, Sun, Moon, Plus } from "lucide-react";
+import { Command, LayoutGrid, BookTemplate, Settings, Sun, Moon, Plus, LogOut } from "lucide-react";
 import { useTheme } from "./ThemeProvider";
 import CommandPalette, { type CommandAction } from "./CommandPalette";
+import { useRouter } from "next/navigation";
 
 export function BrandMark() {
   return (
-    <span
-      className="inline-flex items-center justify-center w-6 h-6 shrink-0"
-      style={{
-        background: "var(--ink-primary)",
-        color: "var(--ink-inverse)",
-        borderRadius: 4,
-      }}
-      aria-hidden
-    >
-      <span className="w-2 h-2" style={{ background: "var(--accent-primary)", borderRadius: 1 }} />
-    </span>
+    <svg width={22} height={22} viewBox="0 0 22 22" className="shrink-0" aria-hidden="true">
+      <rect x="0.75" y="0.75" width="20.5" height="20.5" rx="5.5" fill="var(--ink-primary)" />
+      <g
+        stroke="var(--ink-inverse)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      >
+        <path d="M 8.4 5.5 L 6.2 5.5 L 6.2 16.5 L 8.4 16.5" />
+        <path d="M 13.6 5.5 L 15.8 5.5 L 15.8 16.5 L 13.6 16.5" />
+      </g>
+      <line
+        x1="9.3"
+        y1="11"
+        x2="12.7"
+        y2="11"
+        stroke="var(--accent-primary)"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
 
@@ -33,6 +45,7 @@ export function TopNav({
 }) {
   const { theme, toggleTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const router = useRouter();
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -54,7 +67,10 @@ export function TopNav({
         <div className="flex items-center gap-6 min-w-0 flex-1">
           <Link href="/" className="flex items-center gap-2 shrink-0">
             <BrandMark />
-            <span className="font-serif text-[17px] font-medium tracking-tight" style={{ color: "var(--ink-primary)" }}>
+            <span
+              className="font-serif text-[17px] font-medium tracking-tight relative top-[2px]"
+              style={{ color: "var(--ink-primary)" }}
+            >
               SpecCraft
             </span>
           </Link>
@@ -120,6 +136,23 @@ export function TopNav({
             title={theme === "dark" ? "Warm Drafting Paper (Light)" : "True Graphite (Dark)"}
           >
             {theme === "dark" ? <Sun className="w-4 h-4" strokeWidth={1.5} /> : <Moon className="w-4 h-4" strokeWidth={1.5} />}
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await fetch("/api/logout", { method: "POST" });
+              } catch {
+                // tetap arahkan ke /login; middleware akan membersihkan state
+              }
+              router.push("/login");
+              router.refresh();
+            }}
+            className="sc-btn sc-btn-ghost !px-2 !py-1.5"
+            aria-label="Keluar dari workspace"
+            title="Keluar"
+          >
+            <LogOut className="w-4 h-4" strokeWidth={1.5} />
           </button>
           {active !== "workspace" && (
             <Link href="/projects/new" className="sc-btn sc-btn-primary text-[12.5px]">

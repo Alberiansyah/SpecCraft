@@ -23,16 +23,18 @@ import {
   ExternalLink,
   AlertTriangle,
   Loader2,
+  Palette,
 } from "lucide-react";
 import { TopNav } from "@/components/AppShell";
-import SearchableSelect from "@/components/SearchableSelect";
 import MarkdownPreview from "@/components/MarkdownPreview";
+import { DesignPresetGallery } from "@/components/DesignPresetPreview";
 import QuestionModal, { isQuestionAnswered, type QuestionModalItem } from "@/components/QuestionModal";
 import StageStepperRail, { type WorkspaceStage } from "@/components/workspace/StageStepperRail";
 import NextActionBar from "@/components/workspace/NextActionBar";
 import InspectorRail, { type PrdMetrics, type ValidationItem } from "@/components/workspace/InspectorRail";
 import DeltaView, { type ChangeRequestFull } from "@/components/workspace/DeltaView";
 import { DESIGN_PRESETS, normalizeKind } from "@/lib/prompts";
+import { buildIncrementalAgentPrompt } from "@/lib/delta";
 import { detectSecrets } from "@/lib/snapshot";
 import type { PreflightResult } from "@/lib/preflight";
 import type { CommandAction } from "@/components/CommandPalette";
@@ -53,6 +55,7 @@ interface ProjectState {
   };
   output_language: string;
   source_project_id: string | null;
+  is_clone?: boolean;
   repo_path: string | null;
   repo_context_at: number | null;
   repo_context_stats: { files?: number; chars?: number; truncated?: string[] } | null;
@@ -88,6 +91,7 @@ export default function WorkspacePage() {
   const [sourceProj, setSourceProj] = useState<{ slug: string; name: string } | null>(null);
   const [loadError, setLoadError] = useState("");
   const [stage, setStage] = useState<WorkspaceStage>("prd");
+  const stageInitRef = useRef(false);
 
   const [content, setContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
@@ -133,6 +137,7 @@ export default function WorkspacePage() {
   // DESIGN.md
   const [designMd, setDesignMd] = useState("");
   const [designPreset, setDesignPreset] = useState("auto");
+  const [presetGalleryOpen, setPresetGalleryOpen] = useState(false);
   const [designBusy, setDesignBusy] = useState(false);
   const [designStatus, setDesignStatus] = useState("");
   const [designView, setDesignView] = useState<"preview" | "edit">("preview");
@@ -195,9 +200,13 @@ export default function WorkspacePage() {
         setPrdLang(pData.latest_prd.language);
         setValidations(pData.latest_prd.validations ?? []);
         setMetrics(pData.latest_prd.metrics ?? null);
-        setStage("prd");
-      } else {
+        if (!stageInitRef.current) {
+          setStage("prd");
+          stageInitRef.current = true;
+        }
+      } else if (!stageInitRef.current) {
         setStage("context");
+        stageInitRef.current = true;
       }
 
       if (cRes.ok) {
@@ -691,15 +700,19 @@ export default function WorkspacePage() {
   async function copyAgentPrompt(): Promise<boolean> {
     let txt = "";
     if (stage === "delta" && activeCr?.delta_prd_markdown) {
-      txt = [
-        `ITERASI FITUR ${activeCr.cr_code}: ${activeCr.title} (${project?.name ?? ""})`,
-        `RISK GATE: ${activeCr.risk_level.toUpperCase()}`,
-        "",
-        "MUST NOT CHANGE (DILARANG RUSAK):",
-        ...(activeCr.must_not_change.length ? activeCr.must_not_change.map((x) => `- [LOCKED] ${x}`) : ["- Pertahankan seluruh fitur existing."]),
-        "",
-        activeCr.delta_prd_markdown,
-      ].join("\n");
+      txt = buildIncrementalAgentPrompt({
+        projectName: project?.name ?? "",
+        crCode: activeCr.cr_code,
+        title: activeCr.title,
+        riskLevel: activeCr.risk_level,
+        mustNotChange: activeCr.must_not_change,
+        impactedFiles: activeCr.impacted_files.map((f) => ({
+          filePath: f.file_path,
+          changeType: f.change_type,
+          note: f.note,
+        })),
+        deltaMarkdown: activeCr.delta_prd_markdown,
+      });
     } else {
       try {
         const res = await fetch(`/api/projects/${slug}/agent-prompt?mode=raw`);
@@ -996,7 +1009,7 @@ export default function WorkspacePage() {
           slug={slug}
           projectName={project.name}
           kind={normalizeKind(project.meta?.kind)}
-          isClone={Boolean(project.source_project_id) && normalizeKind(project.meta?.kind) === "new"}
+          isClone={Boolean(project.is_clone)}
           versionNo={prdVersion}
           stage={stage}
           onSelectStage={(s) => setStage(s)}
@@ -1389,14 +1402,17 @@ export default function WorkspacePage() {
           ) : stage === "design" ? (
             <div className="flex-1 flex flex-col min-w-0">
               <div className="px-5 py-3 border-b flex flex-wrap items-center gap-2" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
-                <div className="w-72 max-w-full">
-                  <SearchableSelect
-                    value={designPreset}
-                    searchPlaceholder="Cari gaya visual…"
-                    options={DESIGN_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
-                    onChange={setDesignPreset}
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setPresetGalleryOpen(true)}
+                  className="sc-btn !py-1.5 text-[12.5px] max-w-[280px]"
+                  title="Lihat & pilih arah visual DESIGN.md"
+                >
+                  <Palette className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                  <span className="truncate">
+                    {DESIGN_PRESETS.find((p) => p.id === designPreset)?.label ?? designPreset}
+                  </span>
+                </button>
                 <button type="button" onClick={generateDesignMd} disabled={designBusy || !content.trim()} className="sc-btn sc-btn-primary !py-1.5 text-[12.5px]">
                   {designBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} /> : <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />}
                   {designBusy ? "Menyusun…" : designMd ? "Regenerasi DESIGN.md" : "Generate DESIGN.md"}
@@ -1577,6 +1593,7 @@ export default function WorkspacePage() {
         {/* RIGHT INSPECTOR RAIL */}
         <InspectorRail
           mode={stage === "delta" && activeCr ? "delta" : "master"}
+          prdKind={normalizeKind(project.meta?.kind)}
           validations={validations}
           metrics={metrics}
           preflight={project.preflight}
@@ -1661,6 +1678,52 @@ export default function WorkspacePage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {presetGalleryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(23, 22, 20, 0.38)" }}
+          onClick={() => setPresetGalleryOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pilih arah visual DESIGN.md"
+        >
+          <div
+            className="w-full max-w-3xl max-h-[88vh] overflow-y-auto shadow-popover"
+            style={{ background: "var(--bg-surface)", border: "1px solid var(--border-strong)", borderRadius: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="sticky top-0 z-10 flex items-center justify-between gap-3 px-5 py-4 border-b"
+              style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}
+            >
+              <div>
+                <h2 className="font-serif text-[20px] font-medium">Arah Visual `DESIGN.md`</h2>
+                <p className="text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
+                  Contoh nyata tiap arah — pilih satu, lalu generate DESIGN.md untuk menerapkannya.
+                </p>
+              </div>
+              <button type="button" onClick={() => setPresetGalleryOpen(false)} className="sc-btn sc-btn-ghost !p-1.5" aria-label="Tutup">
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+            <div className="p-4 sm:p-5">
+              <DesignPresetGallery
+                value={designPreset}
+                onChange={(id) => {
+                  setDesignPreset(id);
+                  setPresetGalleryOpen(false);
+                  fetch(`/api/projects/${slug}`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ meta: { designPreset: id } }),
+                  }).catch(() => {});
+                }}
+              />
+            </div>
+          </div>
         </div>
       )}
 

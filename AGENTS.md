@@ -19,8 +19,14 @@ Private single-user/internal PRD & Spec workspace combining:
 - FORBIDDEN: purple/blue/pink gradients, glowing orbs, heavy drop shadows, glassmorphism everywhere, giant bouncing spinners, rounded-3xl soup.
 
 ## Security & Data Guardrails
-- Protected routes verified via `forge_session` HMAC cookie (`src/middleware.ts`).
-- `saveVersion()` always runs inside `db.transaction()` — never delete historical PRD versions.
+- Protected routes verified via `forge_session` HMAC cookie (`src/middleware.ts`). `/login` redirects authenticated users to `/`; `POST /api/logout` clears `forge_session`.
+- `saveVersion()` always runs inside `db.transaction()` — never delete historical PRD versions. Clone Pola projects (`cloneOptions` set) skip the `source_leakage` check.
+- `PUT /api/projects/[slug]/prd` always returns `checks`, `validations`, and `metrics` so autosave updates Quality Score live.
+- `PUT /api/projects/[slug]/clarifications` never downgrades `draft` or `final` projects back to `klarifikasi`.
+- `GET /api/projects/[slug]/changes` batches `changeImpactedFiles` and `changeOpenQuestions` via `inArray` (no N+1 queries).
+- `POST /api/projects/[slug]/changes/[crId]/generate` forwards `req.signal` to upstream LLM and refuses to overwrite existing `deltaPrdMarkdown` with empty output.
+- `POST /api/projects/[slug]/changes/[crId]/merge` is idempotent — returns `409 Conflict` when already `merged_to_baseline`.
+- `InspectorRail.tsx` maps `sectionHint` dynamically by PRD kind (`new` 15 / `feature` 11 / `change` 9).
 - `formatChecks()` always returns `check_key`.
 - `recon.ts` blocks `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*credentials*`, `*secret*`.
 - External repo/snapshot context wrapped in `<untrusted_repo_context>` / `<repo_contract_data>`.

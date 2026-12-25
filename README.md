@@ -7,21 +7,22 @@ Aplikasi privat single-user untuk menyusun **PRD, DESIGN.md, dan prototype HTML*
 ## Fitur Utama
 
 ### Greenfield (`new`, `clone`)
-- Tulis ide atau pakai template → **Klarifikasi AI** (5 pertanyaan keputusan) → **Generate PRD** (streaming, auto-continue sampai 15 section lengkap) → **DESIGN.md** → **Prototype Studio** (HTML/CSS self-contained per halaman) → **Export / Agent Prompt**.
-- Mode `clone`: turunkan proyek baru dari proyek/master PRD yang sudah ada.
+- Tulis ide atau pakai **19 template siap pakai** → **Klarifikasi AI** (5 pertanyaan keputusan dengan rekomendasi ★) → **Generate PRD** (streaming, auto-continue sampai 15 section lengkap) → **DESIGN.md** → **Prototype Studio** (HTML/CSS self-contained per halaman) → **Export / Agent Prompt**.
+- Mode `clone`: turunkan proyek baru dari **PRD selesai** yang sudah ada atau langsung dari **folder lokal / URL Git repo** (untuk rombak total / pindah stack), dengan badge `CLONE` terpisah.
 
 ### Brownfield Delta PRD (`feature`, `change`, Change Request `CR-xxx`)
-- Sumber konteks: **Snapshot upload/paste** atau **Recon repo lokal/Git aman 2-pass** (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `*credentials*`, `*secret*` diblokir).
-- **Risk Gate**: `SAFE` / `NEEDS_REVIEW` / `BLOCKED`, plus rail **Must Not Change** yang dikunci dan **Pre-Flight Contradiction Check** sebelum generate.
-- Generate **Delta PRD**, jawab pertanyaan terbuka (AI merevisi section terdampak), lalu **Merge Delta** hasil implementasi kembali ke Master PRD.
+- Sumber konteks: **Recon repo lokal/Git aman 2-pass** (rekomendasi; `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*credentials*`, `*secret*` diblokir) atau **Snapshot upload/paste** (dengan masking secret otomatis).
+- **Risk Gate**: `SAFE` / `NEEDS_REVIEW` / `BLOCKED` (guardrail deterministik + LLM), plus rail **Must Not Change** yang dikunci dan **Pre-Flight Contradiction Check** sebelum generate.
+- Generate **Delta PRD** (streaming dengan dukungan batal `req.signal`), jawab pertanyaan terbuka per CR, lalu **Merge Delta** idempoten (`409` jika sudah digabung) kembali ke Master PRD.
 - Impor kontrak repo otomatis/manual (mis. `AGENTS.md`) dan sumber URL Git didukung (di-clone ke cache lokal).
 
 ### Workspace Proyek
-- **Klarifikasi** AI dengan jawaban + simpan.
-- **PRD editor**: Preview · Tulis · Split · Versi (restore) · Diff · Thinking stream; terjemahan ID ↔ EN; regenerasi per section.
-- **DESIGN.md**: preset arah visual, generate streaming (8 section), preview/edit/simpan, validasi anti-AI-slop.
-- **Prototype Studio**: ekstrak daftar halaman dari PRD, generate/iterasi HTML via instruksi, preview dalam `<iframe sandbox="">` (tanpa script), unduh file.
-- **Export**: Markdown, ZIP, dan **Agent Prompt** siap tempel ke coding agent.
+- **Konteks & Klarifikasi**: tidak me-reset tab aktif saat data direfresh (`loadAll`), status `draft`/`final` tidak diturunkan saat menyimpan jawaban klarifikasi.
+- **PRD editor**: Preview · Tulis · Split · Versi (restore) · Diff · Thinking stream; autosave otomatis memperbarui validasi & Quality Score secara live; terjemahan ID ↔ EN; regenerasi per section.
+- **Inspector Rail**: Quality Score (Testability, Ambiguity, Readiness, Verif. Cmd), jump-link validasi yang otomatis menyesuaikan nomor section per jenis PRD (`new` 15 / `feature` 11 / `change` 9), Pre-Flight Check, pinned `Must Not Change`, dan **Copy Agent Prompt** (menggunakan format inkremental + `Files Likely to Change` di mode Delta).
+- **DESIGN.md**: **10 preset arah visual** dengan **DesignPresetPreview** (galeri pratinjau nyata, pilihan langsung tersimpan), generate streaming (8 section), preview/edit/simpan, validasi anti-AI-slop.
+- **Prototype Studio**: ekstrak daftar halaman dari PRD, generate/iterasi HTML via instruksi dengan **status progress SSE real-time** (`thinking` / jumlah karakter / auto-continue), preview dalam `<iframe sandbox="">` (tanpa script), unduh file.
+- **Export**: Markdown (`PRD.md`), **`DESIGN.md`**, `tasks.md`, `.ZIP` Bundle, dan **Agent Prompt** siap tempel ke coding agent.
 
 ---
 
@@ -87,18 +88,19 @@ Login memakai `APP_PASSWORD`. Konfigurasi LLM (base URL, API key, model) bisa di
 src/
   app/
     page.tsx                    Dashboard proyek
-    login/                      Halaman login
+    icon.svg                    Ikon aplikasi
+    login/                      Halaman login (auto-redirect ke `/` jika sudah login)
     templates/                  Daftar template PRD
     settings/                   Pengaturan LLM & preferensi
-    projects/new/               Form intake (new · clone · delta feature/change)
-    projects/[slug]/            Workspace proyek (Konteks → Klarifikasi → PRD → Design → ...)
-      export/                   Export PRD / DESIGN / Agent Prompt
-      prototype/                Prototype Studio
+    projects/new/               Form intake (new · clone PRD/repo · delta feature/change)
+    projects/[slug]/            Workspace proyek (Konteks → Klarifikasi → PRD → Validasi → Design → Delta)
+      export/                   Export PRD.md / DESIGN.md / tasks.md / .ZIP / Agent Prompt
+      prototype/                Prototype Studio (SSE progress real-time + sandboxed iframe)
     api/
-      projects/...              REST + SSE: generate, revise, design, prototype, changes, versions, preflight, dll.
+      projects/...              REST + SSE: generate, revise, design, prototype, changes (batched), versions, preflight, dll.
       recon/                    Probe & pick-folder untuk repo lokal
-      settings/, llm-models/, templates/, login/
-  components/                   AppShell, MarkdownPreview, PrototypePreview, RiskStamp, workspace/*
+      settings/, llm-models/, templates/, login/, logout/
+  components/                   AppShell, DesignPresetPreview, MarkdownPreview, PrototypePreview, RiskStamp, workspace/*
   lib/                          db (schema Drizzle), llm, prompts, sse, generator, validate, recon, delta, prototype, crypto
 docs/                           Dokumen desain & arsip lokal (draft awal pembangunan di-ignore)
 data/                           SQLite lokal + cache clone repo (gitignored)

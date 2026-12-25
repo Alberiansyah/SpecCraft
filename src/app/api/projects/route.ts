@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { projects } from "@/lib/db/schema";
+import { projects, prdVersions } from "@/lib/db/schema";
 import { uuid } from "@/lib/crypto";
 import { eq, like, or, desc, and } from "drizzle-orm";
 
@@ -29,21 +29,54 @@ export async function GET(req: NextRequest) {
     .where(conds.length ? and(...conds) : undefined)
     .orderBy(desc(projects.updatedAt))
     .all();
+
+  // Info PRD terakhir per proyek (untuk pemilih sumber Clone & indikator hasil generate)
+  const allVersions = db
+    .select({
+      projectId: prdVersions.projectId,
+      versionNo: prdVersions.versionNo,
+      language: prdVersions.language,
+      trigger: prdVersions.trigger,
+    })
+    .from(prdVersions)
+    .orderBy(prdVersions.versionNo)
+    .all();
+  const prdInfo = new Map<string, { versionNo: number; language: string; trigger: string; count: number }>();
+  for (const v of allVersions) {
+    const prev = prdInfo.get(v.projectId);
+    prdInfo.set(v.projectId, {
+      versionNo: v.versionNo,
+      language: v.language,
+      trigger: v.trigger,
+      count: (prev?.count ?? 0) + 1,
+    });
+  }
+
   return NextResponse.json({
-    items: rows.map((r) => ({
-      id: r.id,
-      slug: r.slug,
-      name: r.name,
-      status: r.status,
-      output_language: r.outputLanguage,
-      updated_at: r.updatedAt,
-      idea_snippet: r.ideaRaw.slice(0, 140),
-      source_project_id: r.sourceProjectId,
-      kind: (r.meta?.kind === "change" || r.meta?.kind === "feature" ? r.meta.kind : "new") as "new" | "feature" | "change",
-      has_design_md: Boolean(r.designMd),
-      export_count_paste: r.exportCountPaste,
-      export_count_commit: r.exportCountCommit,
-    })),
+    items: rows.map((r) => {
+      const prd = prdInfo.get(r.id);
+      return {
+        id: r.id,
+        slug: r.slug,
+        name: r.name,
+        status: r.status,
+        output_language: r.outputLanguage,
+        updated_at: r.updatedAt,
+        idea_snippet: r.ideaRaw.slice(0, 140),
+        source_project_id: r.sourceProjectId,
+        kind: (r.meta?.kind === "change" || r.meta?.kind === "feature" ? r.meta.kind : "new") as "new" | "feature" | "change",
+        is_clone: Boolean(r.cloneOptions),
+        has_design_md: Boolean(r.designMd),
+        design_preset: r.meta?.designPreset ?? null,
+        latest_prd_version_no: prd?.versionNo ?? null,
+        latest_prd_language: prd?.language ?? null,
+        latest_prd_trigger: prd?.trigger ?? null,
+        prd_version_count: prd?.count ?? 0,
+        must_not_change_count: (r.mustNotChangeJson ?? []).length,
+        export_count_paste: r.exportCountPaste,
+        export_count_commit: r.exportCountCommit,
+      };
+    }),
   });
 }
 

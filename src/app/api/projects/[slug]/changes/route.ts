@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { projects, changeRequests, changeImpactedFiles, changeOpenQuestions } from "@/lib/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, inArray } from "drizzle-orm";
 import { uuid } from "@/lib/crypto";
 import { classifyRiskHeuristic } from "@/lib/delta";
 
@@ -16,17 +16,30 @@ export async function GET(_req: NextRequest, { params }: { params: { slug: strin
     .orderBy(desc(changeRequests.createdAt))
     .all();
 
+  const crIds = crs.map((c) => c.id);
+  const allFiles = crIds.length
+    ? db.select().from(changeImpactedFiles).where(inArray(changeImpactedFiles.changeRequestId, crIds)).all()
+    : [];
+  const allQs = crIds.length
+    ? db.select().from(changeOpenQuestions).where(inArray(changeOpenQuestions.changeRequestId, crIds)).all()
+    : [];
+
+  const filesByCr = new Map<string, typeof allFiles>();
+  for (const f of allFiles) {
+    const arr = filesByCr.get(f.changeRequestId) ?? [];
+    arr.push(f);
+    filesByCr.set(f.changeRequestId, arr);
+  }
+  const qsByCr = new Map<string, typeof allQs>();
+  for (const q of allQs) {
+    const arr = qsByCr.get(q.changeRequestId) ?? [];
+    arr.push(q);
+    qsByCr.set(q.changeRequestId, arr);
+  }
+
   const items = crs.map((cr) => {
-    const files = db
-      .select()
-      .from(changeImpactedFiles)
-      .where(eq(changeImpactedFiles.changeRequestId, cr.id))
-      .all();
-    const qs = db
-      .select()
-      .from(changeOpenQuestions)
-      .where(eq(changeOpenQuestions.changeRequestId, cr.id))
-      .all();
+    const files = filesByCr.get(cr.id) ?? [];
+    const qs = qsByCr.get(cr.id) ?? [];
     return {
       id: cr.id,
       cr_code: cr.crCode,

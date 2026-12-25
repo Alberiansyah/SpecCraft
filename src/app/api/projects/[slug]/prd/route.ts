@@ -20,10 +20,12 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
     db.update(prdVersions).set({ contentMd: content }).where(eq(prdVersions.id, last.id)).run();
     db.delete(validationResults).where(eq(validationResults.prdVersionId, last.id)).run();
     // validasi ulang tanpa bikin versi: simpan hasil validasi sesuai kind proyek
-    const { validateByKind } = await import("@/lib/validate");
+    const { validateByKind, computePrdMetrics } = await import("@/lib/validate");
     const { normalizeKind } = await import("@/lib/prompts");
+    const { formatChecks } = await import("@/lib/sse");
     const kind = normalizeKind(project.meta?.kind);
-    const srcName = kind === "new" && project.sourceProjectId
+    // Proyek hasil Clone Pola memang menyalin PRD sumber, jadi bukan dianggap "kebocoran nama sumber".
+    const srcName = kind === "new" && project.sourceProjectId && !project.cloneOptions
       ? db.select({ name: projects.name }).from(projects).where(eq(projects.id, project.sourceProjectId)).get()?.name ?? null
       : null;
     const checks = validateByKind(content, last.language, kind, srcName);
@@ -32,19 +34,36 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
         .values({ id: uuid(), prdVersionId: last.id, checkKey: c.key, status: c.status, detail: c.detail })
         .run();
     }
-    return NextResponse.json({ version_no: last.versionNo, saved_at: Date.now(), revalidated: true });
+    const formatted = formatChecks(checks);
+    return NextResponse.json({
+      version_no: last.versionNo,
+      saved_at: Date.now(),
+      revalidated: true,
+      checks: formatted,
+      validations: formatted,
+      metrics: computePrdMetrics(content, last.language),
+    });
   }
 
   const { saveVersion } = await import("@/lib/generator");
   const { formatChecks } = await import("@/lib/sse");
+  const { computePrdMetrics } = await import("@/lib/validate");
+  const targetLang = last?.language ?? project.outputLanguage;
   const saved = await saveVersion({
     projectId: project.id,
     contentMd: content,
-    language: last?.language ?? project.outputLanguage,
+    language: targetLang,
     trigger: "manual_save",
     model: last?.model ?? null,
   });
-  return NextResponse.json({ version_no: saved.versionNo, saved_at: Date.now(), checks: formatChecks(saved.checks) });
+  const formatted = formatChecks(saved.checks);
+  return NextResponse.json({
+    version_no: saved.versionNo,
+    saved_at: Date.now(),
+    checks: formatted,
+    validations: formatted,
+    metrics: computePrdMetrics(content, targetLang),
+  });
 }
 
 export async function GET(_req: NextRequest, ctx: { params: { slug: string } }) {

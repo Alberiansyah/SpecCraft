@@ -18,11 +18,14 @@ import {
   Link2,
   Loader2,
   CheckCircle2,
+  Check,
   Clock,
 } from "lucide-react";
 import Link from "next/link";
 import { TopNav } from "@/components/AppShell";
 import SearchableSelect from "@/components/SearchableSelect";
+import { DesignPresetGallery } from "@/components/DesignPresetPreview";
+import { KindTag } from "@/components/RiskStamp";
 import { DESIGN_PRESETS } from "@/lib/prompts";
 import { detectSecrets } from "@/lib/snapshot";
 import type { PrdTemplate } from "@/lib/templates";
@@ -37,6 +40,17 @@ interface ExistingProject {
   name: string;
   status: string;
   output_language: string;
+  updated_at?: number;
+  idea_snippet?: string;
+  kind?: "new" | "feature" | "change";
+  is_clone?: boolean;
+  has_design_md?: boolean;
+  design_preset?: string | null;
+  latest_prd_version_no?: number | null;
+  latest_prd_language?: string | null;
+  latest_prd_trigger?: string | null;
+  prd_version_count?: number;
+  must_not_change_count?: number;
 }
 
 interface ProbeInfo {
@@ -143,8 +157,20 @@ function NewProjectInner() {
   const [mustNotChangeText, setMustNotChangeText] = useState("");
   const [runAiBaseline, setRunAiBaseline] = useState(true);
 
-  // Clone options
-  const [cloneOpts, setCloneOpts] = useState({ structure: true, stack: true, api_patterns: true, criteria_style: true });
+  // Clone: sumber bisa PRD selesai SpecCraft, atau aplikasi existing di folder lokal / Git repo
+  const [cloneSourceMode, setCloneSourceMode] = useState<"prd" | "repo">("prd");
+  // Clone menyalin seluruh PRD + DESIGN.md sumber; opsi pola aktif semua untuk kompatibilitas payload API
+  const cloneOpts = { structure: true, stack: true, api_patterns: true, criteria_style: true };
+  const [adjustments, setAdjustments] = useState("");
+  const [cloneSuggestedName, setCloneSuggestedName] = useState("");
+  const [clonePreview, setClonePreview] = useState<{
+    slug: string;
+    loading: boolean;
+    error: string;
+    versionNo: number | null;
+    language: string;
+    content: string;
+  } | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [progressLabel, setProgressLabel] = useState("");
@@ -200,6 +226,76 @@ function NewProjectInner() {
     return detectSecrets(combined);
   }, [snapPrd, snapSchema, snapPkg, snapTree, importPrd]);
 
+  // Sumber Clone hanya proyek yang sudah punya PRD selesai (hasil generate / recon)
+  const prdProjects = useMemo(
+    () => existingProjects.filter((p) => (p.latest_prd_version_no ?? 0) > 0),
+    [existingProjects]
+  );
+  const cloneSource = useMemo(
+    () => prdProjects.find((p) => p.id === sourceProjectId) ?? null,
+    [prdProjects, sourceProjectId]
+  );
+
+  function selectCloneSource(p: ExistingProject) {
+    setSourceProjectId(p.id);
+    const suggested = `${p.name} (Clone)`;
+    setName((cur) => (!cur.trim() || cur === cloneSuggestedName || cur.startsWith("Fitur — ") ? suggested : cur));
+    setCloneSuggestedName(suggested);
+    const prdLang = p.latest_prd_language ?? p.output_language;
+    setLang(prdLang === "en" ? "en" : "id");
+    if (p.design_preset) setDesignPreset(p.design_preset);
+    if (clonePreview && clonePreview.slug !== p.slug) setClonePreview(null);
+  }
+
+  function switchCloneSourceMode(next: "prd" | "repo") {
+    setCloneSourceMode(next);
+    setError("");
+    setProbeErr("");
+    setClonePreview(null);
+    if (next === "repo") setDeltaSource("repo");
+    // Kosongkan nama yang tadinya auto-suggestion agar sumber baru bisa mengisi ulang
+    if (!name.trim() || name === cloneSuggestedName || name.startsWith("Fitur — ")) setName("");
+    setCloneSuggestedName("");
+  }
+
+  async function toggleClonePreview(p: ExistingProject) {
+    if (clonePreview && clonePreview.slug === p.slug && !clonePreview.loading) {
+      setClonePreview(null);
+      return;
+    }
+    const langLabel = (p.latest_prd_language ?? p.output_language).toUpperCase();
+    setClonePreview({
+      slug: p.slug,
+      loading: true,
+      error: "",
+      versionNo: p.latest_prd_version_no ?? null,
+      language: langLabel,
+      content: "",
+    });
+    try {
+      const res = await fetch(`/api/projects/${p.slug}`);
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d?.latest_prd?.content_md) throw new Error(d?.error ?? "PRD belum tersedia");
+      setClonePreview({
+        slug: p.slug,
+        loading: false,
+        error: "",
+        versionNo: d.latest_prd.version_no ?? p.latest_prd_version_no ?? null,
+        language: String(d.latest_prd.language ?? p.output_language).toUpperCase(),
+        content: String(d.latest_prd.content_md ?? ""),
+      });
+    } catch (e) {
+      setClonePreview({
+        slug: p.slug,
+        loading: false,
+        error: e instanceof Error ? e.message : "Gagal memuat PRD",
+        versionNo: p.latest_prd_version_no ?? null,
+        language: langLabel,
+        content: "",
+      });
+    }
+  }
+
   async function handleFileUpload(file: File | null, target: "prd" | "schema" | "pkg" | "tree" | "import") {
     if (!file) return;
     const text = await file.text();
@@ -253,8 +349,15 @@ function NewProjectInner() {
           setCustomStack(detected);
         }
       }
-      if (!name.trim() && d.inferred_name) {
-        setName(`Fitur — ${d.inferred_name}`);
+      if (d.inferred_name) {
+        const inferred = String(d.inferred_name);
+        if (mode === "clone") {
+          const suggested = `${inferred} (Clone)`;
+          setName((cur) => (!cur.trim() || cur === cloneSuggestedName || cur.startsWith("Fitur — ") ? suggested : cur));
+          setCloneSuggestedName(suggested);
+        } else if (!name.trim() || name.startsWith("Fitur — ")) {
+          setName(`Fitur — ${inferred}`);
+        }
       }
       saveRecentRepo(p);
       setRecentRepos(loadRecentRepos());
@@ -336,17 +439,95 @@ function NewProjectInner() {
     }
 
     if (mode === "clone") {
-      if (!sourceProjectId) return setError("Pilih proyek sumber pola terlebih dahulu.");
-      if (idea.trim().length < 20) return setError("Deskripsikan ide produk barumu minimal 20 karakter.");
+      // Sumber = aplikasi existing di folder lokal / Git repo (untuk rombak total: pindah stack/bahasa, desain UI ulang)
+      if (cloneSourceMode === "repo") {
+        const cleanPath = repoPath.trim().replace(/^["']|["']$/g, "");
+        if (!cleanPath) {
+          return setError("Pilih folder lokal atau tempel URL Git repo yang ingin di-clone terlebih dahulu.");
+        }
+        setBusy(true);
+        setProgressLabel("1/3 Membuat proyek clone dari repo…");
+        const createRes = await fetch("/api/projects/clone", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            repo_path: cleanPath,
+            name: name.trim() || undefined,
+            adjustments: adjustments.trim() || undefined,
+            output_language: lang,
+            clone_options: cloneOpts,
+            meta: { kind: "new", designPreset, targetUser, platform: resolvedPlatform },
+          }),
+        });
+        const created = await createRes.json().catch(() => ({}));
+        if (!createRes.ok) {
+          setBusy(false);
+          setProgressLabel("");
+          return setError(created.error ?? "Gagal clone proyek dari repo");
+        }
+
+        saveRecentRepo(cleanPath);
+        // Prefetch workspace sekarang agar kompilasi halaman tujuan berjalan selama recon
+        router.prefetch(`/projects/${created.slug}`);
+
+        if (autoImportContract) {
+          setProgressLabel("2/3 Mengimpor kontrak repo (AGENTS.md / docs)…");
+          try {
+            await fetch(`/api/projects/${created.slug}/import-contract`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ repo_path: cleanPath }),
+            });
+          } catch {
+            // diabaikan — kontrak bisa diimpor ulang dari workspace
+          }
+        }
+
+        let reconError = "";
+        if (autoRunRecon) {
+          setProgressLabel("3/3 Menjalankan AI Recon 2-pass (struktur → pilih file → baca)…");
+          try {
+            const rRes = await fetch(`/api/projects/${created.slug}/recon`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ repo_path: cleanPath }),
+            });
+            if (!rRes.ok) {
+              const rData = await rRes.json().catch(() => ({}));
+              reconError = rData.error ?? `Recon gagal (HTTP ${rRes.status})`;
+            }
+          } catch (e) {
+            reconError = e instanceof Error ? e.message : "Koneksi ke server terputus";
+          }
+        }
+
+        if (reconError) {
+          setBusy(false);
+          setProgressLabel("");
+          setCreatedSlug(created.slug);
+          return setError(
+            `Proyek clone sudah dibuat, tetapi recon otomatis gagal: ${reconError}. Buka workspace proyek untuk menjalankan Recon ulang dari panel Repo.`
+          );
+        }
+
+        goToWorkspace(created.slug);
+        return;
+      }
+
+      if (!sourceProjectId) return setError("Pilih PRD selesai yang ingin di-clone terlebih dahulu.");
+      if (!cloneSource || !(cloneSource.latest_prd_version_no ?? 0)) {
+        return setError("Proyek sumber belum memiliki PRD selesai (hasil generate/recon) untuk di-clone.");
+      }
       setBusy(true);
-      setProgressLabel("Membuat proyek clone…");
+      setProgressLabel("Menyalin PRD & membuat proyek clone…");
       const res = await fetch("/api/projects/clone", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           source_project_id: sourceProjectId,
-          idea_raw: idea.trim(),
-          output_language: lang,
+          name: name.trim() || undefined,
+          adjustments: adjustments.trim() || undefined,
+          output_language: cloneSource.latest_prd_language ?? cloneSource.output_language,
           clone_options: cloneOpts,
           meta: { kind: "new", designPreset },
         }),
@@ -521,6 +702,230 @@ function NewProjectInner() {
     goToWorkspace(created.slug);
   }
 
+  // Pemilih sumber repo (folder lokal / Git URL) — dipakai bersama mode Delta & Clone
+  function renderRepoSourceFields() {
+    return (
+      <div className="space-y-3.5">
+        {/* 2 Metode Eksplisit: Pilih Folder Lokal vs Paste Link Repo */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setRepoInputMethod("folder");
+              setProbe(null);
+              setProbeErr("");
+            }}
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-ctl border text-left transition-colors"
+            style={{
+              background: repoInputMethod === "folder" ? "var(--info-soft)" : "var(--bg-surface)",
+              borderColor: repoInputMethod === "folder" ? "var(--info-ink)" : "var(--border-default)",
+            }}
+          >
+            <FolderOpen className="w-4 h-4 shrink-0" style={{ color: repoInputMethod === "folder" ? "var(--info-ink)" : "var(--ink-muted)" }} strokeWidth={1.6} />
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium" style={{ color: "var(--ink-primary)" }}>
+                Pilih Folder Lokal
+              </div>
+              <div className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+                Buka dialog OS &amp; pilih root repo di PC
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setRepoInputMethod("url");
+              setProbe(null);
+              setProbeErr("");
+            }}
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-ctl border text-left transition-colors"
+            style={{
+              background: repoInputMethod === "url" ? "var(--info-soft)" : "var(--bg-surface)",
+              borderColor: repoInputMethod === "url" ? "var(--info-ink)" : "var(--border-default)",
+            }}
+          >
+            <Link2 className="w-4 h-4 shrink-0" style={{ color: repoInputMethod === "url" ? "var(--info-ink)" : "var(--ink-muted)" }} strokeWidth={1.6} />
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium" style={{ color: "var(--ink-primary)" }}>
+                Paste Link Repo (Git)
+              </div>
+              <div className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+                Tempel URL GitHub / GitLab (HTTPS)
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {repoInputMethod === "folder" ? (
+          <div>
+            <label htmlFor="sc-repo-path" className="sc-label">
+              Folder Root Repo Lokal <span style={{ color: "var(--info-ink)" }}>*</span>
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={pickLocalFolder}
+                disabled={pickingFolder || probing}
+                className="sc-btn sc-btn-info shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.6} />
+                {pickingFolder ? "Membuka…" : "Pilih Folder"}
+              </button>
+              <input
+                id="sc-repo-path"
+                value={repoPath}
+                onChange={(e) => {
+                  setRepoPath(e.target.value);
+                  setProbe(null);
+                  setProbeErr("");
+                }}
+                placeholder="C:\laragon\www\nama-app"
+                className="sc-input mono flex-1"
+              />
+              <button
+                type="button"
+                onClick={() => runProbe()}
+                disabled={probing || !repoPath.trim()}
+                className="sc-btn shrink-0"
+              >
+                <FolderSearch className="w-3.5 h-3.5" strokeWidth={1.5} />
+                {probing ? "Mengecek…" : "Cek Folder"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="sc-repo-url" className="sc-label">
+              URL Repository Git <span style={{ color: "var(--info-ink)" }}>*</span>
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="sc-repo-url"
+                type="url"
+                value={repoPath}
+                onChange={(e) => {
+                  setRepoPath(e.target.value);
+                  setProbe(null);
+                  setProbeErr("");
+                }}
+                placeholder="https://github.com/username/nama-repo.git"
+                className="sc-input mono flex-1"
+              />
+              <button
+                type="button"
+                onClick={() => runProbe()}
+                disabled={probing || !repoPath.trim()}
+                className="sc-btn sc-btn-info shrink-0"
+              >
+                <FolderSearch className="w-3.5 h-3.5" strokeWidth={1.5} />
+                {probing ? "Mengecek…" : "Validasi Link"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Recent repos 1-click */}
+        {recentRepos.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-mono text-[10.5px]" style={{ color: "var(--ink-muted)" }}>
+              <Clock className="w-3 h-3" strokeWidth={1.5} />
+              Terakhir:
+            </span>
+            {recentRepos.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => {
+                  setRepoInputMethod(/^https?:\/\//i.test(r) ? "url" : "folder");
+                  setRepoPath(r);
+                  runProbe(r);
+                }}
+                className="sc-tag hover:border-line-strong cursor-pointer max-w-[320px] truncate"
+                title={r}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {probeErr && (
+          <div className="px-3 py-2 rounded-ctl border text-[12.5px]" style={{ background: "var(--danger-soft)", borderColor: "var(--danger-ink)", color: "var(--danger-ink)" }} role="alert">
+            {probeErr}
+          </div>
+        )}
+
+        {probe && (
+          <div
+            className="p-4 rounded-ctl border space-y-2.5"
+            style={{ background: "var(--safe-soft)", borderColor: "var(--safe-ink)" }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[13px] font-medium" style={{ color: "var(--safe-ink)" }}>
+                <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span>
+                  {probe.mode === "local" ? `Repo lokal terbaca: ${probe.inferred_name}` : `URL Git valid: ${probe.inferred_name}`}
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 font-mono text-[10.5px]" style={{ color: "var(--safe-ink)" }}>
+                <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+                .env* &amp; secret diblokir
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {probe.stack.map((st) => (
+                <span key={st} className="sc-tag" style={{ background: "var(--bg-surface)", color: "var(--ink-primary)" }}>
+                  {st}
+                </span>
+              ))}
+              {probe.mode === "local" && (
+                <>
+                  <span className="sc-tag" style={{ background: "var(--bg-surface)" }}>{probe.files_scanned} file</span>
+                  <span className="sc-tag" style={{ background: "var(--bg-surface)" }}>{probe.routes_count} route</span>
+                  <span className="sc-tag" style={{ background: "var(--bg-surface)" }}>{probe.schemas_count} skema</span>
+                </>
+              )}
+            </div>
+
+            {probe.contract_files.length > 0 && (
+              <p className="font-mono text-[11px]" style={{ color: "var(--ink-secondary)" }}>
+                Kontrak/docs terdeteksi: {probe.contract_files.join(", ")}
+              </p>
+            )}
+            {probe.note && (
+              <p className="text-[12px]" style={{ color: "var(--ink-secondary)" }}>
+                {probe.note}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          <label className="flex items-start gap-2 px-3 py-2.5 rounded-ctl border text-[12.5px]" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}>
+            <input type="checkbox" checked={autoImportContract} onChange={(e) => setAutoImportContract(e.target.checked)} className="mt-0.5" style={{ accentColor: "var(--info-ink)" }} />
+            <span>
+              <strong className="font-medium block">Impor kontrak otomatis</strong>
+              <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+                Baca <code>AGENTS.md</code>, <code>CLAUDE.md</code>, &amp; <code>docs/*</code> jika ada di root repo.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 px-3 py-2.5 rounded-ctl border text-[12.5px]" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}>
+            <input type="checkbox" checked={autoRunRecon} onChange={(e) => setAutoRunRecon(e.target.checked)} className="mt-0.5" style={{ accentColor: "var(--info-ink)" }} />
+            <span>
+              <strong className="font-medium block">AI Recon 2-pass otomatis</strong>
+              <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+                Scan struktur → AI pilih file relevan → susun konteks aktual (blokir <code>.env*</code> &amp; key).
+              </span>
+            </span>
+          </label>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col">
       <TopNav />
@@ -538,7 +943,7 @@ function NewProjectInner() {
             ? "Ceritakan ide aplikasimu apa adanya. AI akan mengklarifikasi 5 keputusan penting sebelum menulis PRD 15 section."
             : mode === "delta"
               ? "Arahkan langsung ke folder root repo lokal atau URL Git — sistem akan otomatis mendeteksi stack, membaca kontrak repo, dan menjalankan AI Recon 2-pass yang aman."
-              : "Warisi struktur & pola teknis proyek sumber untuk membangun produk baru yang terpisah."}
+              : "Pilih sumber clone: PRD yang sudah selesai (disalin menjadi proyek baru), atau folder lokal / repo Git aplikasi existing untuk dirombak total — pindah stack/bahasa, bahasa output, maupun desain UI ulang."}
         </p>
 
         {/* Segmented Dual-Mode Switch */}
@@ -587,226 +992,7 @@ function NewProjectInner() {
                 </div>
               </div>
 
-              {deltaSource === "repo" ? (
-                <div className="space-y-3.5">
-                  {/* 2 Metode Eksplisit: Pilih Folder Lokal vs Paste Link Repo */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRepoInputMethod("folder");
-                        setProbe(null);
-                        setProbeErr("");
-                      }}
-                      className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-ctl border text-left transition-colors"
-                      style={{
-                        background: repoInputMethod === "folder" ? "var(--info-soft)" : "var(--bg-surface)",
-                        borderColor: repoInputMethod === "folder" ? "var(--info-ink)" : "var(--border-default)",
-                      }}
-                    >
-                      <FolderOpen className="w-4 h-4 shrink-0" style={{ color: repoInputMethod === "folder" ? "var(--info-ink)" : "var(--ink-muted)" }} strokeWidth={1.6} />
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium" style={{ color: "var(--ink-primary)" }}>
-                          Pilih Folder Lokal
-                        </div>
-                        <div className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
-                          Buka dialog OS &amp; pilih root repo di PC
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRepoInputMethod("url");
-                        setProbe(null);
-                        setProbeErr("");
-                      }}
-                      className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-ctl border text-left transition-colors"
-                      style={{
-                        background: repoInputMethod === "url" ? "var(--info-soft)" : "var(--bg-surface)",
-                        borderColor: repoInputMethod === "url" ? "var(--info-ink)" : "var(--border-default)",
-                      }}
-                    >
-                      <Link2 className="w-4 h-4 shrink-0" style={{ color: repoInputMethod === "url" ? "var(--info-ink)" : "var(--ink-muted)" }} strokeWidth={1.6} />
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium" style={{ color: "var(--ink-primary)" }}>
-                          Paste Link Repo (Git)
-                        </div>
-                        <div className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
-                          Tempel URL GitHub / GitLab (HTTPS)
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-
-                  {repoInputMethod === "folder" ? (
-                    <div>
-                      <label htmlFor="sc-repo-path" className="sc-label">
-                        Folder Root Repo Lokal <span style={{ color: "var(--info-ink)" }}>*</span>
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <button
-                          type="button"
-                          onClick={pickLocalFolder}
-                          disabled={pickingFolder || probing}
-                          className="sc-btn sc-btn-info shrink-0"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.6} />
-                          {pickingFolder ? "Membuka…" : "Pilih Folder"}
-                        </button>
-                        <input
-                          id="sc-repo-path"
-                          value={repoPath}
-                          onChange={(e) => {
-                            setRepoPath(e.target.value);
-                            setProbe(null);
-                            setProbeErr("");
-                          }}
-                          placeholder="C:\laragon\www\nama-app"
-                          className="sc-input mono flex-1"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => runProbe()}
-                          disabled={probing || !repoPath.trim()}
-                          className="sc-btn shrink-0"
-                        >
-                          <FolderSearch className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          {probing ? "Mengecek…" : "Cek Folder"}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <label htmlFor="sc-repo-url" className="sc-label">
-                        URL Repository Git <span style={{ color: "var(--info-ink)" }}>*</span>
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          id="sc-repo-url"
-                          type="url"
-                          value={repoPath}
-                          onChange={(e) => {
-                            setRepoPath(e.target.value);
-                            setProbe(null);
-                            setProbeErr("");
-                          }}
-                          placeholder="https://github.com/username/nama-repo.git"
-                          className="sc-input mono flex-1"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => runProbe()}
-                          disabled={probing || !repoPath.trim()}
-                          className="sc-btn sc-btn-info shrink-0"
-                        >
-                          <FolderSearch className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          {probing ? "Mengecek…" : "Validasi Link"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Recent repos 1-click */}
-                  {recentRepos.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 font-mono text-[10.5px]" style={{ color: "var(--ink-muted)" }}>
-                        <Clock className="w-3 h-3" strokeWidth={1.5} />
-                        Terakhir:
-                      </span>
-                      {recentRepos.map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => {
-                            setRepoInputMethod(/^https?:\/\//i.test(r) ? "url" : "folder");
-                            setRepoPath(r);
-                            runProbe(r);
-                          }}
-                          className="sc-tag hover:border-line-strong cursor-pointer max-w-[320px] truncate"
-                          title={r}
-                        >
-                          {r}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {probeErr && (
-                    <div className="px-3 py-2 rounded-ctl border text-[12.5px]" style={{ background: "var(--danger-soft)", borderColor: "var(--danger-ink)", color: "var(--danger-ink)" }} role="alert">
-                      {probeErr}
-                    </div>
-                  )}
-
-                  {probe && (
-                    <div
-                      className="p-4 rounded-ctl border space-y-2.5"
-                      style={{ background: "var(--safe-soft)", borderColor: "var(--safe-ink)" }}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[13px] font-medium" style={{ color: "var(--safe-ink)" }}>
-                          <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                          <span>
-                            {probe.mode === "local" ? `Repo lokal terbaca: ${probe.inferred_name}` : `URL Git valid: ${probe.inferred_name}`}
-                          </span>
-                        </div>
-                        <span className="inline-flex items-center gap-1 font-mono text-[10.5px]" style={{ color: "var(--safe-ink)" }}>
-                          <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          .env* &amp; secret diblokir
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {probe.stack.map((st) => (
-                          <span key={st} className="sc-tag" style={{ background: "var(--bg-surface)", color: "var(--ink-primary)" }}>
-                            {st}
-                          </span>
-                        ))}
-                        {probe.mode === "local" && (
-                          <>
-                            <span className="sc-tag" style={{ background: "var(--bg-surface)" }}>{probe.files_scanned} file</span>
-                            <span className="sc-tag" style={{ background: "var(--bg-surface)" }}>{probe.routes_count} route</span>
-                            <span className="sc-tag" style={{ background: "var(--bg-surface)" }}>{probe.schemas_count} skema</span>
-                          </>
-                        )}
-                      </div>
-
-                      {probe.contract_files.length > 0 && (
-                        <p className="font-mono text-[11px]" style={{ color: "var(--ink-secondary)" }}>
-                          Kontrak/docs terdeteksi: {probe.contract_files.join(", ")}
-                        </p>
-                      )}
-                      {probe.note && (
-                        <p className="text-[12px]" style={{ color: "var(--ink-secondary)" }}>
-                          {probe.note}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                    <label className="flex items-start gap-2 px-3 py-2.5 rounded-ctl border text-[12.5px]" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}>
-                      <input type="checkbox" checked={autoImportContract} onChange={(e) => setAutoImportContract(e.target.checked)} className="mt-0.5" style={{ accentColor: "var(--info-ink)" }} />
-                      <span>
-                        <strong className="font-medium block">Impor kontrak otomatis</strong>
-                        <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
-                          Baca <code>AGENTS.md</code>, <code>CLAUDE.md</code>, &amp; <code>docs/*</code> jika ada di root repo.
-                        </span>
-                      </span>
-                    </label>
-                    <label className="flex items-start gap-2 px-3 py-2.5 rounded-ctl border text-[12.5px]" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}>
-                      <input type="checkbox" checked={autoRunRecon} onChange={(e) => setAutoRunRecon(e.target.checked)} className="mt-0.5" style={{ accentColor: "var(--info-ink)" }} />
-                      <span>
-                        <strong className="font-medium block">AI Recon 2-pass otomatis</strong>
-                        <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
-                          Scan struktur → AI pilih file relevan → susun konteks aktual (blokir <code>.env*</code> &amp; key).
-                        </span>
-                      </span>
-                    </label>
-                  </div>
-                </div>
-              ) : deltaSource === "existing" ? (
+              {deltaSource === "repo" ? renderRepoSourceFields() : deltaSource === "existing" ? (
                 <div className="space-y-2 max-h-56 overflow-y-auto">
                   <label className="sc-label">Pilih proyek induk</label>
                   {existingProjects.length === 0 ? (
@@ -902,87 +1088,309 @@ function NewProjectInner() {
             </div>
           )}
 
-          {/* Clone source selector */}
+          {/* Clone source selector — sumber bisa PRD selesai SpecCraft, atau aplikasi existing di folder lokal / Git repo */}
           {mode === "clone" && (
             <div className="sc-panel p-5 space-y-4">
-              <div>
-                <label className="sc-label">Pilih proyek sumber pola</label>
-                <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                  {existingProjects.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSourceProjectId(p.id)}
-                      className="w-full text-left px-3 py-2 rounded-ctl border flex items-center justify-between gap-2"
-                      style={{
-                        background: sourceProjectId === p.id ? "var(--accent-soft)" : "var(--bg-surface)",
-                        borderColor: sourceProjectId === p.id ? "var(--accent-primary)" : "var(--border-default)",
-                      }}
-                    >
-                      <span className="text-[13px] font-medium truncate">{p.name}</span>
-                      <span className="sc-tag">{p.output_language.toUpperCase()}</span>
-                    </button>
-                  ))}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="sc-seg flex-wrap" role="tablist" aria-label="Jenis sumber clone">
+                  <button
+                    type="button"
+                    className={cloneSourceMode === "prd" ? "on" : ""}
+                    onClick={() => switchCloneSourceMode("prd")}
+                  >
+                    <FileText className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    PRD Selesai SpecCraft
+                  </button>
+                  <button
+                    type="button"
+                    className={cloneSourceMode === "repo" ? "on" : ""}
+                    onClick={() => switchCloneSourceMode("repo")}
+                  >
+                    <FolderSearch className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    Folder Lokal / Git Repo
+                  </button>
                 </div>
+                {cloneSourceMode === "prd" && (
+                  <span className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                    {prdProjects.length} PRD tersedia
+                  </span>
+                )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {[
-                  ["structure", "Struktur 15 section & gaya tulis"],
-                  ["stack", "Pilihan tech stack"],
-                  ["api_patterns", "Pola API & skema data"],
-                  ["criteria_style", "Format acceptance criteria"],
-                ].map(([k, lbl]) => (
-                  <label key={k} className="flex items-center gap-2 text-[12.5px] px-3 py-2 rounded-ctl border" style={{ borderColor: "var(--border-subtle)" }}>
-                    <input
-                      type="checkbox"
-                      checked={cloneOpts[k as keyof typeof cloneOpts]}
-                      onChange={(e) => setCloneOpts((prev) => ({ ...prev, [k]: e.target.checked }))}
-                      style={{ accentColor: "var(--accent-primary)" }}
-                    />
-                    {lbl}
-                  </label>
-                ))}
-              </div>
+
+              {cloneSourceMode === "repo" ? (
+                <div className="space-y-3.5">
+                  <p className="text-[12.5px] leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+                    Sumber berupa <strong>aplikasi yang sudah ada</strong> di folder lokal atau repo Git (belum punya PRD di SpecCraft). Pola
+                    arsitekturnya dibaca lewat recon aman, lalu kamu bisa <strong>rombak total</strong> — pindah stack/bahasa, bahasa output,
+                    atau desain UI ulang — menjadi PRD &amp; <code>DESIGN.md</code> baru.
+                  </p>
+                  {renderRepoSourceFields()}
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="sc-label !mb-0">Pilih PRD selesai yang ingin di-clone</label>
+                    <p className="text-[12.5px] mt-1" style={{ color: "var(--ink-secondary)" }}>
+                      Sumber adalah proyek yang <strong>PRD-nya sudah berhasil dibuat</strong> — hasil Bikin Aplikasi Baru atau Recon App Lama.
+                      PRD versi terakhir (plus <code>DESIGN.md</code>, konteks repo, &amp; Must Not Change bila ada) disalin menjadi baseline
+                      proyek baru.
+                    </p>
+                  </div>
+
+              {prdProjects.length === 0 ? (
+                <div
+                  className="rounded-ctl border border-dashed px-4 py-4 text-[13px]"
+                  style={{ borderColor: "var(--border-strong)", background: "var(--bg-subtle)", color: "var(--ink-secondary)" }}
+                >
+                  Belum ada proyek yang punya PRD selesai untuk di-clone. Selesaikan generate PRD dulu lewat{" "}
+                  <button
+                    type="button"
+                    className="underline font-medium"
+                    style={{ color: "var(--accent-primary)" }}
+                    onClick={() => {
+                      setMode("new");
+                      setSourceProjectId("");
+                    }}
+                  >
+                    Bikin Baru (0→1)
+                  </button>{" "}
+                  atau{" "}
+                  <button
+                    type="button"
+                    className="underline font-medium"
+                    style={{ color: "var(--info-ink)" }}
+                    onClick={() => {
+                      setMode("delta");
+                      setDeltaSource("repo");
+                      setSourceProjectId("");
+                    }}
+                  >
+                    Recon App Lama (1→N)
+                  </button>
+                  , lalu kembali ke tab Clone Pola ini.
+                </div>
+              ) : (
+                <div
+                  className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5"
+                  role="radiogroup"
+                  aria-label="Pilih PRD selesai untuk di-clone"
+                >
+                  {prdProjects.map((p) => {
+                    const selected = sourceProjectId === p.id;
+                    const previewOpen = clonePreview?.slug === p.slug;
+                    const pv = previewOpen ? clonePreview : null;
+                    return (
+                      <div
+                        key={p.id}
+                        className="rounded-ctl border transition-colors"
+                        style={{
+                          background: selected ? "var(--accent-soft)" : "var(--bg-surface)",
+                          borderColor: selected ? "var(--accent-primary)" : "var(--border-default)",
+                        }}
+                      >
+                        <div className="flex items-start gap-2 p-3">
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => selectCloneSource(p)}
+                            className="flex-1 min-w-0 text-left flex items-start gap-2.5"
+                          >
+                            <span
+                              className="mt-0.5 w-3.5 h-3.5 rounded-full border shrink-0 inline-flex items-center justify-center"
+                              style={{
+                                borderColor: selected ? "var(--accent-primary)" : "var(--border-strong)",
+                                background: selected ? "var(--accent-primary)" : "transparent",
+                              }}
+                            >
+                              {selected && <Check className="w-2.5 h-2.5" style={{ color: "var(--on-accent)" }} strokeWidth={2.5} />}
+                            </span>
+                            <span className="min-w-0 flex-1 block">
+                              <span className="flex flex-wrap items-center gap-1.5">
+                                <b className="text-[13px] font-medium" style={{ color: "var(--ink-primary)" }}>
+                                  {p.name}
+                                </b>
+                                <KindTag kind={p.kind} isClone={Boolean(p.is_clone)} />
+                                <span className="sc-tag" style={{ background: "var(--safe-soft)", color: "var(--safe-ink)", borderColor: "var(--border-default)" }}>
+                                  PRD v{p.latest_prd_version_no}
+                                </span>
+                                {p.has_design_md && (
+                                  <span className="sc-tag" style={{ background: "var(--safe-soft)", color: "var(--safe-ink)", borderColor: "var(--border-default)" }}>
+                                    DESIGN.MD
+                                  </span>
+                                )}
+                                <span className="sc-tag">{(p.latest_prd_language ?? p.output_language).toUpperCase()}</span>
+                              </span>
+                              <span className="block text-[12px] mt-1 leading-snug" style={{ color: "var(--ink-secondary)" }}>
+                                {p.idea_snippet}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleClonePreview(p)}
+                            aria-expanded={previewOpen}
+                            className="sc-btn !py-1 !px-2 text-[11.5px] shrink-0"
+                          >
+                            {pv?.loading && <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />}
+                            {pv?.loading ? "Memuat…" : previewOpen ? "Tutup PRD" : "Lihat PRD"}
+                          </button>
+                        </div>
+                        {pv && (
+                          <div className="px-3 pb-3">
+                            <div className="rounded-ctl border p-2.5" style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
+                              {pv.error ? (
+                                <p className="text-[12px]" style={{ color: "var(--danger-ink)" }}>
+                                  {pv.error}
+                                </p>
+                              ) : pv.loading ? (
+                                <p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
+                                  Memuat PRD v{p.latest_prd_version_no}…
+                                </p>
+                              ) : (
+                                <>
+                                  <div className="flex flex-wrap justify-between gap-2 font-mono text-[10.5px]" style={{ color: "var(--ink-muted)" }}>
+                                    <span>
+                                      PRD v{pv.versionNo ?? p.latest_prd_version_no} · {pv.language} · {pv.content.length.toLocaleString("id-ID")} karakter
+                                    </span>
+                                    <span>{(pv.content.match(/^##\s+/gm) ?? []).length} section</span>
+                                  </div>
+                                  <pre
+                                    className="mt-1.5 text-[11px] leading-relaxed whitespace-pre-wrap font-mono max-h-44 overflow-y-auto"
+                                    style={{ color: "var(--ink-secondary)" }}
+                                  >
+                                    {pv.content.slice(0, 1500)}
+                                    {pv.content.length > 1500 ? "\n… (potongan pratinjau)" : ""}
+                                  </pre>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {cloneSource && (
+                <div
+                  className="flex items-start gap-2 px-3 py-2.5 rounded-ctl border text-[12.5px]"
+                  style={{ background: "var(--bg-subtle)", borderColor: "var(--border-subtle)", color: "var(--ink-secondary)" }}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--safe-ink)" }} strokeWidth={1.5} />
+                  <span>
+                    Akan menyalin <strong>PRD v{cloneSource.latest_prd_version_no}</strong> milik <strong>{cloneSource.name}</strong> sebagai{" "}
+                    <strong>v1</strong> proyek baru
+                    {cloneSource.has_design_md ? (
+                      <>
+                        {" "}
+                        beserta <code>DESIGN.md</code>
+                      </>
+                    ) : null}
+                    {cloneSource.must_not_change_count ? ` dan ${cloneSource.must_not_change_count} aturan Must Not Change` : ""}. Bahasa &amp;
+                    konteks teknis mengikuti sumber.
+                  </span>
+                </div>
+              )}
+                </>
+              )}
             </div>
           )}
 
           {/* Core form */}
           <div className="sc-panel p-5 space-y-4">
-            {mode !== "clone" && (deltaSource !== "existing" || mode === "new") && (
+            {!(mode === "delta" && deltaSource === "existing") && (
               <div>
                 <label htmlFor="sc-name" className="sc-label">
-                  Nama Proyek <span style={{ color: "var(--ink-muted)" }}>(opsional — otomatis terisi dari nama repo/ide)</span>
+                  {mode === "clone" ? (
+                    <>
+                      Nama Proyek Clone{" "}
+                      <span style={{ color: "var(--ink-muted)" }}>
+                        (otomatis &quot;Nama Sumber (Clone)&quot; — bisa diubah)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      Nama Proyek <span style={{ color: "var(--ink-muted)" }}>(opsional — otomatis terisi dari nama repo/ide)</span>
+                    </>
+                  )}
                 </label>
                 <input
                   id="sc-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={mode === "delta" ? "mis. Checkout QRIS — App Kasir" : "mis. Kasir Kopi Rina"}
+                  placeholder={
+                    mode === "clone"
+                      ? cloneSourceMode === "repo"
+                        ? probe?.inferred_name
+                          ? `${probe.inferred_name} (Clone)`
+                          : "Pilih folder / repo dulu, atau tulis nama proyek clone"
+                        : cloneSource
+                          ? `${cloneSource.name} (Clone)`
+                          : "Pilih PRD sumber dulu, atau tulis nama proyek clone"
+                      : mode === "delta"
+                        ? "mis. Checkout QRIS — App Kasir"
+                        : "mis. Kasir Kopi Rina"
+                  }
                   className="sc-input"
                 />
               </div>
             )}
 
-            <div>
-              <label htmlFor="sc-idea" className="sc-label">
-                {mode === "delta" ? "Ceritakan fitur baru / perubahan yang diinginkan *" : "Ceritakan ide aplikasimu *"}
-              </label>
-              <textarea
-                id="sc-idea"
-                rows={5}
-                value={idea}
-                onChange={(e) => setIdea(e.target.value)}
-                placeholder={
-                  mode === "delta"
-                    ? "Contoh: Tambahkan metode pembayaran QRIS otomatis di halaman checkout dengan webhook verifikasi, tanpa mengubah transaksi tunai yang sudah jalan…"
-                    : "Contoh: Aplikasi kasir web untuk kedai kopi kecil. Kasir pilih menu, hitung total, catat pembayaran tunai/QRIS, dan pemilik lihat laporan omzet harian…"
-                }
-                className="sc-input"
-              />
-              <p className="font-mono text-[11px] mt-1" style={{ color: "var(--ink-muted)" }}>
-                {idea.trim().length} karakter (min. 20)
-              </p>
-            </div>
+            {mode !== "clone" ? (
+              <div>
+                <label htmlFor="sc-idea" className="sc-label">
+                  {mode === "delta" ? "Ceritakan fitur baru / perubahan yang diinginkan *" : "Ceritakan ide aplikasimu *"}
+                </label>
+                <textarea
+                  id="sc-idea"
+                  rows={5}
+                  value={idea}
+                  onChange={(e) => setIdea(e.target.value)}
+                  placeholder={
+                    mode === "delta"
+                      ? "Contoh: Tambahkan metode pembayaran QRIS otomatis di halaman checkout dengan webhook verifikasi, tanpa mengubah transaksi tunai yang sudah jalan…"
+                      : "Contoh: Aplikasi kasir web untuk kedai kopi kecil. Kasir pilih menu, hitung total, catat pembayaran tunai/QRIS, dan pemilik lihat laporan omzet harian…"
+                  }
+                  className="sc-input"
+                />
+                <p className="font-mono text-[11px] mt-1" style={{ color: "var(--ink-muted)" }}>
+                  {idea.trim().length} karakter (min. 20)
+                </p>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="sc-adjust" className="sc-label">
+                  {cloneSourceMode === "repo" ? (
+                    <>
+                      Arah rombak / penyesuaian clone <span style={{ color: "var(--ink-muted)" }}>(opsional)</span>
+                    </>
+                  ) : (
+                    <>
+                      Catatan penyesuaian clone <span style={{ color: "var(--ink-muted)" }}>(opsional)</span>
+                    </>
+                  )}
+                </label>
+                <textarea
+                  id="sc-adjust"
+                  rows={3}
+                  value={adjustments}
+                  onChange={(e) => setAdjustments(e.target.value)}
+                  placeholder={
+                    cloneSourceMode === "repo"
+                      ? "Contoh: Rombak total ke Next.js + PostgreSQL, ganti bahasa UI ke English, desain ulang jadi editorial bold, pertahankan konsep modul & alur utama aplikasi sumber…"
+                      : "Contoh: Ganti domain ke katering rumahan, pertahankan modul pesanan, peran pengguna, dan pola API dari PRD sumber…"
+                  }
+                  className="sc-input"
+                />
+                <p className="text-[11.5px] mt-1" style={{ color: "var(--ink-muted)" }}>
+                  {cloneSourceMode === "repo"
+                    ? "Kosongkan untuk meng-clone pola arsitektur apa adanya. Isi bila ingin pindah stack/bahasa atau merombak alur — catatan ini jadi ide awal PRD baru."
+                    : "Kosongkan untuk menyalin PRD apa adanya. Bila diisi, catatan ini disimpan sebagai konteks tambahan untuk klarifikasi atau regenerasi berikutnya di workspace."}
+                </p>
+              </div>
+            )}
 
             {mode === "delta" && (
               <div>
@@ -1000,6 +1408,7 @@ function NewProjectInner() {
               </div>
             )}
 
+            {(mode !== "clone" || cloneSourceMode === "repo") && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="sc-label">Bahasa Output</label>
@@ -1069,19 +1478,26 @@ function NewProjectInner() {
                 )}
               </div>
             </div>
-
-            {mode !== "delta" && (
-              <div>
-                <label htmlFor="sc-preset" className="sc-label">Arah Visual `DESIGN.md`</label>
-                <SearchableSelect
-                  id="sc-preset"
-                  value={designPreset}
-                  searchPlaceholder="Cari gaya visual…"
-                  options={DESIGN_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
-                  onChange={setDesignPreset}
-                />
-              </div>
             )}
+
+            <div>
+              <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                <span className="sc-label !mb-0">Arah Visual `DESIGN.md`</span>
+                <span className="font-mono text-[10.5px]" style={{ color: "var(--ink-muted)" }}>
+                  {DESIGN_PRESETS.find((p) => p.id === designPreset)?.label ?? designPreset}
+                </span>
+              </div>
+              <DesignPresetGallery value={designPreset} onChange={setDesignPreset} />
+              {mode === "clone" && (
+                <p className="text-[11.5px] mt-1.5" style={{ color: "var(--ink-muted)" }}>
+                  {cloneSourceMode === "repo"
+                    ? "Arah visual dipakai saat generate DESIGN.md baru di workspace — pilih untuk merombak desain UI aplikasi sumber."
+                    : cloneSource?.has_design_md
+                      ? "DESIGN.md proyek sumber ikut tersalin. Arah visual di atas dipakai bila kamu generate ulang DESIGN.md di workspace."
+                      : "Proyek sumber belum punya DESIGN.md — arah visual di atas akan dipakai saat generate DESIGN.md di workspace."}
+                </p>
+              )}
+            </div>
 
             {mode === "new" && (
               <details className="pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
@@ -1157,11 +1573,15 @@ function NewProjectInner() {
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />}
                 {busy
                   ? progressLabel || "Menyiapkan…"
-                  : mode === "delta" && deltaSource === "repo" && autoRunRecon
-                    ? "Buat Proyek & Recon Otomatis"
-                    : mode === "delta"
-                      ? "Buat Proyek Delta"
-                      : "Buat Proyek & Masuk Workspace"}
+                  : mode === "clone"
+                    ? cloneSourceMode === "repo" && autoRunRecon
+                      ? "Clone dari Repo & Recon Otomatis"
+                      : "Buat Proyek Clone"
+                    : mode === "delta" && deltaSource === "repo" && autoRunRecon
+                      ? "Buat Proyek & Recon Otomatis"
+                      : mode === "delta"
+                        ? "Buat Proyek Delta"
+                        : "Buat Proyek & Masuk Workspace"}
                 {!busy && <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
               </button>
             </div>

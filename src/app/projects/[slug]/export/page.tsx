@@ -85,6 +85,12 @@ export default function ExportDeskPage() {
               <FileText className="w-3.5 h-3.5" strokeWidth={1.5} />
               PRD.md
             </a>
+            {hasDesign && (
+              <a href={`/api/projects/${slug}/design?download=1`} className="sc-btn">
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+                DESIGN.md
+              </a>
+            )}
             <a href={`/api/projects/${slug}/export?mode=tasks`} className="sc-btn">
               <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
               tasks.md

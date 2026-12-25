@@ -88,13 +88,15 @@ export async function saveVersion(opts: {
     let checks = checksInput;
     if (!checks) {
       const proj = tx
-        .select({ meta: projects.meta, sourceProjectId: projects.sourceProjectId })
+        .select({ meta: projects.meta, sourceProjectId: projects.sourceProjectId, cloneOptions: projects.cloneOptions })
         .from(projects)
         .where(eq(projects.id, opts.projectId))
         .get();
       const kind = normalizeKind(opts.kind ?? proj?.meta?.kind);
       let srcName = opts.sourceProjectName ?? null;
-      if (!srcName && kind === "new" && proj?.sourceProjectId) {
+      // Cek kebocoran nama sumber hanya untuk generate ulang produk baru terpisah,
+      // bukan untuk proyek hasil Clone Pola yang PRD-nya memang salinan dari sumber.
+      if (!srcName && kind === "new" && proj?.sourceProjectId && !proj.cloneOptions) {
         srcName =
           tx
             .select({ name: projects.name })

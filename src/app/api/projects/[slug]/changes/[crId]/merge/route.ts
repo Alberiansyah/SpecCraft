@@ -18,6 +18,12 @@ export async function POST(_req: NextRequest, { params }: { params: { slug: stri
     .where(and(eq(changeRequests.id, params.crId), eq(changeRequests.projectId, proj.id)))
     .get();
   if (!cr) return NextResponse.json({ error: "Change Request tidak ditemukan" }, { status: 404 });
+  if (cr.status === "merged_to_baseline") {
+    return NextResponse.json(
+      { error: `${cr.crCode} sudah pernah digabung ke Master PRD${cr.mergedVersionNo ? ` (v${cr.mergedVersionNo})` : ""}.` },
+      { status: 409 }
+    );
+  }
   if (!cr.deltaPrdMarkdown?.trim()) {
     return NextResponse.json({ error: "Delta PRD masih kosong — generate dulu sebelum digabung" }, { status: 400 });
   }

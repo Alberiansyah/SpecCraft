@@ -71,6 +71,7 @@ export async function GET(_req: NextRequest, ctx: { params: { slug: string } }) 
       meta: project.meta,
       output_language: project.outputLanguage,
       source_project_id: project.sourceProjectId,
+      is_clone: Boolean(project.cloneOptions),
       design_md: project.designMd,
       design_md_model: project.designMdModel,
       design_md_at: project.designMdAt,

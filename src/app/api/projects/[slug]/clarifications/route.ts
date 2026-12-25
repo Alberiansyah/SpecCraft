@@ -28,8 +28,9 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
       .run();
     saved++;
   }
-  db.update(projects).set({ status: "klarifikasi", updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
-  return NextResponse.json({ saved, project_status: "klarifikasi" });
+  const nextStatus = project.status === "draft" || project.status === "final" ? project.status : "klarifikasi";
+  db.update(projects).set({ status: nextStatus, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+  return NextResponse.json({ saved, project_status: nextStatus });
 }
 
 export async function GET(_req: NextRequest, ctx: { params: { slug: string } }) {

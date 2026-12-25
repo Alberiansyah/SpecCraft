@@ -27,6 +27,7 @@ export default function PrototypeStudioPage() {
   const [viewportHint, setViewportHint] = useState<"mobile" | "desktop">("desktop");
   const [extracting, setExtracting] = useState(false);
   const [genBusy, setGenBusy] = useState(false);
+  const [genStatus, setGenStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [addingBusy, setAddingBusy] = useState(false);
@@ -97,6 +98,7 @@ export default function PrototypeStudioPage() {
 
   async function generateOne(pageKey: string) {
     setGenBusy(true);
+    setGenStatus("Menyambung ke model…");
     setError(null);
     try {
       const res = await fetch(`/api/projects/${slug}/prototypes/${encodeURIComponent(pageKey)}/generate`, {
@@ -114,6 +116,7 @@ export default function PrototypeStudioPage() {
         const dec = new TextDecoder();
         let buf = "";
         let streamErr = "";
+        let chars = 0;
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -129,7 +132,16 @@ export default function PrototypeStudioPage() {
             } catch {
               continue;
             }
-            if (ev.type === "error") streamErr = String(ev.message ?? "Generate prototype gagal");
+            if (ev.type === "thinking") {
+              setGenStatus("Model sedang menalar tata letak & token desain…");
+            } else if (ev.type === "content") {
+              chars += String(ev.text ?? "").length;
+              setGenStatus(`Menulis HTML/CSS… ${chars.toLocaleString("id-ID")} karakter`);
+            } else if (ev.type === "warn") {
+              setGenStatus(String(ev.message ?? "Melanjutkan HTML…"));
+            } else if (ev.type === "error") {
+              streamErr = String(ev.message ?? "Generate prototype gagal");
+            }
           }
         }
         if (streamErr) throw new Error(streamErr);
@@ -140,6 +152,7 @@ export default function PrototypeStudioPage() {
       setError(e instanceof Error ? e.message : "Gagal generate prototype");
     } finally {
       setGenBusy(false);
+      setGenStatus("");
     }
   }
 
@@ -291,17 +304,24 @@ export default function PrototypeStudioPage() {
                 />
               </div>
 
-              <div className="p-3 border-t flex flex-wrap items-center gap-2" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
-                <input
-                  value={instruction}
-                  onChange={(e) => setInstruction(e.target.value)}
-                  placeholder="Instruksi iterasi opsional (mis. kurangi padding header, buat tabel lebih padat)…"
-                  className="sc-input flex-1 min-w-[220px]"
-                />
-                <button type="button" onClick={() => generateOne(active.page_key)} disabled={genBusy} className="sc-btn sc-btn-primary">
-                  <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  {genBusy ? "Menyusun…" : active.version_no > 0 ? "Iterasi Ulang" : "Generate Prototype"}
-                </button>
+              <div className="p-3 border-t space-y-2" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
+                {genBusy && genStatus && (
+                  <p className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }} role="status" aria-live="polite">
+                    {genStatus}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={instruction}
+                    onChange={(e) => setInstruction(e.target.value)}
+                    placeholder="Instruksi iterasi opsional (mis. kurangi padding header, buat tabel lebih padat)…"
+                    className="sc-input flex-1 min-w-[220px]"
+                  />
+                  <button type="button" onClick={() => generateOne(active.page_key)} disabled={genBusy} className="sc-btn sc-btn-primary">
+                    <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    {genBusy ? "Menyusun…" : active.version_no > 0 ? "Iterasi Ulang" : "Generate Prototype"}
+                  </button>
+                </div>
               </div>
             </>
           )}

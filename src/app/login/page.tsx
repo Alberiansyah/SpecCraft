@@ -41,7 +41,7 @@ export default function LoginPage() {
         <div className="px-7 pt-7 pb-5 border-b" style={{ borderColor: "var(--border-subtle)" }}>
           <div className="flex items-center gap-2.5 mb-5">
             <BrandMark />
-            <span className="font-serif text-[19px] font-medium tracking-tight">SpecCraft</span>
+            <span className="font-serif text-[19px] font-medium tracking-tight relative top-[3px]">SpecCraft</span>
             <span className="sc-tag ml-auto">PRIVATE</span>
           </div>
           <h1 className="font-serif text-[26px] leading-tight font-medium tracking-tight">

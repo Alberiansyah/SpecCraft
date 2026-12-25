@@ -6,7 +6,19 @@ const VALID = process.env.APP_PASSWORD ?? "";
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  if (pathname.startsWith("/login") || pathname.startsWith("/api/login")) {
+  if (pathname.startsWith("/api/login")) {
+    return NextResponse.next();
+  }
+  if (pathname.startsWith("/login")) {
+    // Sudah login → jangan tampilkan form login lagi, lempar ke dashboard.
+    if (VALID) {
+      const token = req.cookies.get(COOKIE)?.value;
+      if (token && token === (await makeSessionToken(VALID))) {
+        const url = req.nextUrl.clone();
+        url.pathname = "/";
+        return NextResponse.redirect(url);
+      }
+    }
     return NextResponse.next();
   }
   if (!VALID) return NextResponse.next(); // tanpa APP_PASSWORD → terbuka (dev)
@@ -22,5 +34,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon.svg).*)"],
 };

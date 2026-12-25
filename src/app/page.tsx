@@ -29,6 +29,7 @@ interface ProjectItem {
   idea_snippet: string;
   source_project_id: string | null;
   kind?: "new" | "feature" | "change";
+  is_clone?: boolean;
   has_design_md?: boolean;
   export_count_paste?: number;
   export_count_commit?: number;
@@ -262,7 +263,7 @@ export default function DashboardPage() {
                 >
                   <Link href={`/projects/${p.slug}`} className="min-w-0 flex-1 group">
                     <div className="flex flex-wrap items-center gap-2 mb-1">
-                      <KindTag kind={p.kind} isClone={Boolean(p.source_project_id) && p.kind === "new"} />
+                      <KindTag kind={p.kind} isClone={Boolean(p.is_clone)} />
                       <StatusDot status={p.status} />
                       <span className="sc-tag">{p.output_language.toUpperCase()}</span>
                       {p.has_design_md && (

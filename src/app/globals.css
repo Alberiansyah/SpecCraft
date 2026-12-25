@@ -24,6 +24,12 @@
   --accent-primary:   #C4452C;
   --accent-hover:     #A63721;
   --accent-soft:      #F9EAE6;
+  --info-hover:       #17456B;
+
+  /* Ink placed on saturated button fills (flip per mode) */
+  --on-accent:        #FFFFFF;
+  --on-info:          #FFFFFF;
+  --on-danger:        #FFFFFF;
 
   /* Functional Semantic Colors (Archival Inks) */
   --info-ink:         #1E4E79;
@@ -61,6 +67,11 @@
   --accent-primary:   #DF6349;
   --accent-hover:     #EC7A62;
   --accent-soft:      #2F1D19;
+  --info-hover:       #8FC0E4;
+
+  --on-accent:        #121210;
+  --on-info:          #121210;
+  --on-danger:        #121210;
 
   --info-ink:         #7BB0DE;
   --info-soft:        #192734;
@@ -162,7 +173,7 @@
   .sc-btn-primary {
     background: var(--accent-primary);
     border-color: var(--accent-primary);
-    color: #FFFFFF;
+    color: var(--on-accent);
   }
   .sc-btn-primary:hover:not(:disabled) {
     background: var(--accent-hover);
@@ -172,10 +183,11 @@
   .sc-btn-info {
     background: var(--info-ink);
     border-color: var(--info-ink);
-    color: #FFFFFF;
+    color: var(--on-info);
   }
   .sc-btn-info:hover:not(:disabled) {
-    opacity: 0.92;
+    background: var(--info-hover);
+    border-color: var(--info-hover);
   }
 
   .sc-btn-ghost {
@@ -196,7 +208,8 @@
   }
   .sc-btn-danger:hover:not(:disabled) {
     background: var(--danger-ink);
-    color: #FFFFFF;
+    border-color: var(--danger-ink);
+    color: var(--on-danger);
   }
 
   .sc-seg {

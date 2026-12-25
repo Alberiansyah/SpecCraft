@@ -47,9 +47,6 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
     pinnedMustNotChange: pinnedMnc,
   });
 
-  // Ensure abort signal stops cleanly if user disconnects
-  void req;
-
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -62,6 +59,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
         const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+          signal: req.signal,
           body: JSON.stringify({
             model: cfg.model,
             ...reasoningField(cfg),
@@ -89,6 +87,11 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
         );
 
         const parsed = parseDeltaOutput(res.content, `${cr.title}\n${cr.requestPrompt}`);
+        if (!parsed.markdown.trim()) {
+          send({ type: "error", message: "Model tidak menghasilkan konten Delta PRD (kosong / hanya reasoning). Coba ulangi generate." });
+          controller.close();
+          return;
+        }
         const mergedMnc = Array.from(new Set([...pinnedMnc, ...parsed.meta.mustNotChange]));
 
         db.transaction((tx) => {
@@ -100,7 +103,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
               rolloutPlan: { steps: parsed.meta.rolloutSteps, rollback: parsed.meta.rollback },
               riskLevel: parsed.meta.riskLevel,
               riskReason: parsed.meta.riskReason,
-              status: parsed.meta.openQuestions.length > 0 && parsed.meta.riskLevel === "blocked" ? "review" : "review",
+              status: "review",
               model: cfg.model,
               updatedAt: Date.now(),
             })

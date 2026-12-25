@@ -27,6 +27,13 @@ export function RiskStamp({ level, reason }: { level: string; reason?: string })
 }
 
 export function KindTag({ kind, isClone }: { kind?: string; isClone?: boolean }) {
+  if (isClone) {
+    return (
+      <span className="sc-tag" title="Hasil clone dari PRD proyek lain">
+        CLONE
+      </span>
+    );
+  }
   if (kind === "feature") {
     return (
       <span
@@ -46,9 +53,6 @@ export function KindTag({ kind, isClone }: { kind?: string; isClone?: boolean })
         1→N DELTA
       </span>
     );
-  }
-  if (isClone) {
-    return <span className="sc-tag">CLONE</span>;
   }
   return <span className="sc-tag">0→1 BARU</span>;
 }
