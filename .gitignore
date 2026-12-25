@@ -1,0 +1,21 @@
+node_modules
+.next
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env*.local
+PRDForge/PRDs
+tsconfig.tsbuildinfo
+next-env.d.ts
+data/repos/
+
+# Draft awal pembangunan (arsip lokal, tidak dipublikasikan)
+/PRD_Platform_Generator_PRD_AI.md
+/RECON_PRDFORGE_ANALYSIS.md
+/TASKS_AND_PROMPTS.md
+/USER_FLOWS_AND_SPECS.md
+/docs/PRD_Platform_Generator_PRD_AI.md
+/docs/RECON_PRDFORGE_ANALYSIS.md
+/docs/TASKS_AND_PROMPTS.md
+/docs/USER_FLOWS_AND_SPECS.md

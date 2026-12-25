@@ -1,0 +1,164 @@
+"use client";
+
+import { useState } from "react";
+import { GitMerge, Play, Trash2, CheckCircle2, Square } from "lucide-react";
+import MarkdownPreview from "@/components/MarkdownPreview";
+import { RiskStamp } from "@/components/RiskStamp";
+
+export interface ChangeRequestFull {
+  id: string;
+  cr_code: string;
+  title: string;
+  request_prompt: string;
+  current_behavior: string;
+  delta_prd_markdown: string;
+  must_not_change: string[];
+  rollout_plan: { steps?: string[]; rollback?: string } | null;
+  risk_level: string;
+  risk_reason: string;
+  status: string;
+  merged_version_no: number | null;
+  impacted_files: { id: string; file_path: string; change_type: string; note: string }[];
+  open_questions: { id: string; question: string; owner_name: string; answer: string; is_resolved: boolean }[];
+}
+
+export default function DeltaView({
+  cr,
+  streaming,
+  streamBuffer,
+  onGenerate,
+  onStop,
+  onMerge,
+  onDelete,
+  onResolveQuestion,
+  merging,
+}: {
+  cr: ChangeRequestFull;
+  streaming: boolean;
+  streamBuffer: string;
+  onGenerate: () => void;
+  onStop: () => void;
+  onMerge: () => void;
+  onDelete: () => void;
+  onResolveQuestion: (qId: string, answer: string, resolved: boolean) => void;
+  merging: boolean;
+}) {
+  const [view, setView] = useState<"preview" | "raw">("preview");
+  const content = streaming ? streamBuffer : cr.delta_prd_markdown;
+  const unresolvedCount = cr.open_questions.filter((q) => !q.is_resolved).length;
+
+  return (
+    <div className="flex-1 flex flex-col min-w-0">
+      {/* Header CR */}
+      <div className="px-6 py-5 border-b" style={{ borderColor: "var(--border-default)", background: "var(--bg-surface)" }}>
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <span className="sc-tag" style={{ background: "var(--info-soft)", color: "var(--info-ink)" }}>
+            {cr.cr_code}
+          </span>
+          <RiskStamp level={cr.risk_level} reason={cr.risk_reason} />
+          <span className="sc-tag uppercase">{cr.status.replace(/_/g, " ")}</span>
+          {cr.merged_version_no ? (
+            <span className="sc-tag" style={{ background: "var(--safe-soft)", color: "var(--safe-ink)" }}>
+              Merged → v{cr.merged_version_no}
+            </span>
+          ) : null}
+        </div>
+        <h2 className="font-serif text-[24px] font-medium leading-tight">{cr.title}</h2>
+        <p className="text-[13px] mt-1 leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+          {cr.request_prompt}
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2 mt-4">
+          {streaming ? (
+            <button type="button" onClick={onStop} className="sc-btn sc-btn-danger !py-1.5 text-[12.5px]">
+              <Square className="w-3 h-3" strokeWidth={2} />
+              Hentikan
+            </button>
+          ) : (
+            <button type="button" onClick={onGenerate} className="sc-btn sc-btn-info !py-1.5 text-[12.5px]">
+              <Play className="w-3.5 h-3.5" strokeWidth={1.75} />
+              {cr.delta_prd_markdown ? "Generate Ulang Delta PRD" : "Generate Delta PRD"}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onMerge}
+            disabled={merging || streaming || !cr.delta_prd_markdown || cr.status === "merged_to_baseline"}
+            className="sc-btn !py-1.5 text-[12.5px]"
+          >
+            <GitMerge className="w-3.5 h-3.5" style={{ color: "var(--safe-ink)" }} strokeWidth={1.75} />
+            {cr.status === "merged_to_baseline"
+              ? "Sudah Digabung ke Master"
+              : merging
+                ? "Menggabungkan…"
+                : "Gabungkan ke Master PRD"}
+          </button>
+
+          <div className="sc-seg ml-auto">
+            <button type="button" className={view === "preview" ? "on" : ""} onClick={() => setView("preview")}>
+              Preview
+            </button>
+            <button type="button" className={view === "raw" ? "on" : ""} onClick={() => setView("raw")}>
+              Markdown
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={streaming}
+            className="sc-btn sc-btn-ghost !p-1.5"
+            title="Hapus Change Request"
+            aria-label="Hapus Change Request"
+          >
+            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+        </div>
+      </div>
+
+      {/* Open questions inline tracker */}
+      {cr.open_questions.length > 0 && (
+        <div className="px-6 py-3.5 border-b space-y-2" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-default)" }}>
+          <p className="font-mono text-[10.5px] uppercase tracking-wider" style={{ color: unresolvedCount > 0 ? "var(--warn-ink)" : "var(--safe-ink)" }}>
+            Pertanyaan Terbuka Delta ({unresolvedCount} belum selesai)
+          </p>
+          <div className="space-y-1.5">
+            {cr.open_questions.map((q) => (
+              <div key={q.id} className="flex items-start gap-2 text-[12.5px]">
+                <button
+                  type="button"
+                  onClick={() => onResolveQuestion(q.id, q.answer, !q.is_resolved)}
+                  className="mt-0.5 shrink-0"
+                  style={{ color: q.is_resolved ? "var(--safe-ink)" : "var(--ink-muted)" }}
+                  aria-label="Tandai selesai"
+                >
+                  <CheckCircle2 className="w-4 h-4" strokeWidth={q.is_resolved ? 2 : 1.5} />
+                </button>
+                <span className={q.is_resolved ? "line-through opacity-60" : ""}>{q.question}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Body */}
+      <div className="flex-1 overflow-y-auto" style={{ background: "var(--bg-canvas)" }}>
+        {view === "preview" ? (
+          <MarkdownPreview
+            content={content}
+            streaming={streaming}
+            emptyMessage="Belum ada Delta PRD untuk Change Request ini. Klik Generate Delta PRD di atas."
+          />
+        ) : (
+          <pre
+            className="p-6 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words"
+            style={{ color: "var(--ink-primary)" }}
+          >
+            {content || "(kosong)"}
+          </pre>
+        )}
+      </div>
+    </div>
+  );
+}
