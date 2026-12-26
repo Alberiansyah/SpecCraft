@@ -194,10 +194,11 @@ Muncul tipis (`40px`, border bawah 1px) tepat di bawah header workspace, otomati
 - *Belum ada konteks existing (mode `feature`/`change`)* → `Belum ada konteks app lama · [Upload Snapshot / Recon Repo]`
 - *Ide siap, belum diklarifikasi* → `Langkah berikutnya: jawab 5 pertanyaan penting · [Mulai Klarifikasi]`
 - *PRD ada, masih ada Pertanyaan Terbuka* → `Skor 72/100 · 4 pertanyaan terbuka belum terkunci · [Jawab Sekarang]`
-- *PRD siap tapi `DESIGN.md` / Prototype kosong* → `PRD terkunci · Buat aturan visual & preview halaman · [Susun DESIGN.md]`
+- *PRD siap (`kind: "new"`) tapi `DESIGN.md` / Prototype kosong* → `PRD terkunci · Buat aturan visual & preview halaman · [Susun DESIGN.md]`
+- *PRD siap (`feature`/`change`)* → DESIGN.md tidak digenerate (ikuti kontrak visual repo + `PARENT_DESIGN.md` read-only) · `[Buka Prototype Studio]`
 - *Ada `feature`/`change` berstatus `Shipped`* → `Perubahan selesai · [Gabungkan ke Master PRD]`
 
-### 6.1 Landing Page (`/`) — Asymmetric Editorial
+### 6.1 Landing Page (`/`) — Asymmetric Editorial *(rencana aspirational; rute `/` saat ini Dashboard Workspace — lihat 6.2)*
 ```text
 +-----------------------------------------------------------------------+
 |  [■] SpecCraft          Alur   Template   Contoh   Harga    [Masuk]   |
@@ -229,40 +230,47 @@ Muncul tipis (`40px`, border bawah 1px) tepat di bawah header workspace, otomati
 ```
 *Kenapa unggul secara UX:* Pengunjung langsung **melihat dan mengklik hasil asli** (termasuk mode *Tambah Fitur* & stamp `NEEDS_REVIEW` / `Must Not Change`) di layar pertama tanpa scroll mencari penjelasan!
 
-### 6.2 Dashboard Workspace (`/dashboard`)
-- **Header Ringkas:** Judul *Workspace*, indikator model aktif mono (mis. `deepseek-v4.1-flash · reasoning: medium`), tombol primary `[+ Proyek Baru]` (membuka modal *Dual-Mode Picker*). *(Private app — tanpa counter kredit/billing.)*
-- **Filter Horizontal Tipis:** `Semua` · `Aktif (0→1)` · `Live (Iterasi 1→N)` · `Diarsipkan`.
+### 6.2 Dashboard Workspace (`/`)
+- **Header Ringkas:** Judul *Workspace Proyek*, indikator model aktif mono yang bisa diklik ke `/settings` (mis. `deepseek-v4.1-flash · reasoning: medium`), tombol `Tambah Fitur (1→N)` dan tombol primary `[+ Proyek Baru]` (membuka modal *Pilih Alur Spesifikasi* / Dual-Mode Picker). *(Private app — tanpa counter kredit/billing.)*
+- **Search & Filter Horizontal Tipis:** input pencarian nama/ide + `Semua` · `Ide` · `Klarifikasi` · `Draft` · `Final`.
 - **Daftar Proyek (Tipe Editorial Row/Grid Bersih):**
-  - Judul proyek + badge mode (`0→1` atau `1→N`) + progress dot `4/6` (bukan progress bar tebal warna-warni) + jumlah `Change Request` aktif + stempel risiko tertinggi jika ada + timestamp relatif.
+  - Judul proyek + badge jenis/mode (`0→1`, `1→N`, atau `CLONE`) + status dot + tag bahasa + badge `DESIGN.MD` (hanya proyek `new` yang punya DESIGN.md) + total ekspor + timestamp update + aksi hapus berkonfirmasi. Empty state menampilkan quick-start `Bikin Aplikasi Baru (0→1)`, `Recon Repo App Lama (1→N)`, dan 3 template cepat.
 
 ### 6.3 Modal Dual-Mode Project Picker
 Saat user klik `[+ Proyek Baru]`, muncul 2 kartu besar berdampingan:
-1. **Bikin Aplikasi Baru (`0→1`)** — *"Ceritakan ide dari nol atau mulai dari 6 template populer."* → Masuk Greenfield Wizard.
+1. **Bikin Aplikasi Baru (`0→1`)** — *"Ceritakan ide dari nol atau mulai dari template siap pakai."* → Masuk Greenfield Wizard.
 2. **Tambah Fitur di App Existing (`1→N`)** — *"Upload/tempel PRD lama, schema DB, atau struktur folder agar fitur baru aman & tidak merusak yang sudah jalan."* → Masuk Delta Snapshot Setup.
 
-### 6.4 Workspace Split-View (`/projects/[id]/workspace`)
-- **Left Rail (`236px` — Guided Stage Stepper):**
-  - Identitas proyek + jenis (`new` / `feature` / `change` / `clone`) + versi baseline (`Master v1.0`).
+### 6.4 Workspace Split-View (`/projects/[slug]`)
+- **Left Rail (`~244px` — Guided Stage Stepper):**
+  - Identitas proyek + badge jenis (`new` / `feature` / `change` / `clone`) + versi baseline (`v1`).
   - `01 Ide & Konteks` *(termasuk Snapshot Upload / Repo Recon / Contract Import)*
-  - `02 Klarifikasi AI` *(5 Q&A ★ rekomendasi)*
+  - `02 Klarifikasi AI` *(5 Q&A ★ rekomendasi; opsional)*
   - `03 PRD & Diff` *(Editor Markdown / Preview / Versi / Translate ID↔EN)*
-  - `04 Validasi & Pertanyaan Terbuka` *(Skor 0–100 + Pre-Flight Check + Revisi Konvergen)*
-  - `05 DESIGN.md & Prototype` *(Token anti-slop + Sandboxed HTML `<iframe sandbox="">` 390px/1440px)*
-  - `06 Export & Agent Handoff` *(`PRD.md`, `tasks.md`, `Agent Prompt`, `.zip`, PDF)*
-  - Sub-daftar **Iterasi Fitur (`Delta`)**: `[+ Fitur / Perubahan]` + daftar `CR-001`, `CR-002` dengan dot status risiko.
+  - `04 Validasi & Open Q` *(Skor 0–100 + Pre-Flight Check + open questions)*
+  - `05 DESIGN.md & UI` *(hanya tampil untuk `kind: "new"`: token anti-slop + 10 preset + generate streaming)*. Untuk `feature`/`change`, tahap ini disembunyikan; kontrak visual mengikuti repo target dan `PARENT_DESIGN.md` (jika ada) hanya referensi read-only.
+  - `06 Export & Tasks` *(link ke halaman Export)* + link `↗ Prototype Studio` *(`/projects/[slug]/prototype`)*.
+  - Sub-daftar **Iterasi Delta (1→N)**: `Tambah Fitur Baru` / `[+ Fitur / CR Baru]` + daftar `CR-001`, `CR-002` dengan dot status risiko.
 - **Center Canvas:**
   - **Sticky Next Recommended Action Bar** (1 aksi tegas).
-  - Sub-toolbar tipis: toggle `Tulis` | `Split` | `Preview` | `Thinking` (saat streaming), indikator auto-save, tombol `[Regenerasi Section]` & `[Riwayat]`.
+  - Sub-toolbar tipis: toggle `Preview` | `Tulis` | `Split` | `Versi` | `Diff` | `Thinking` (live reasoning stream), indikator auto-save, tombol terjemahan ID↔EN, `[Regenerasi]`, `[Riwayat]`.
   - Editor Markdown bersih (`max-w-[68ch]` di preview) dengan diagram Mermaid `securityLevel: "strict"` ter-render langsung.
-- **Right Rail (`300px` — Contextual Inspector):**
-  - **Quality Score Ring/Meter Tipis** (0–100 + Testability / Ambiguity / Readiness — tiap warning **bisa diklik untuk lompat ke baris!**).
-  - Pada mode `feature`/`change`: **Risk Gate Stamp**, **Pinned `Must Not Change`**, dan daftar **`Files Likely to Change`**.
-  - Pada mode `new`: Outline heading clickable + shortcut *Copy Agent Prompt*.
+- **Right Rail (`304px` — Contextual Inspector):**
+  - **Quality Score Ring/Meter Tipis** (0–100 + Testability / Ambiguity / Readiness / Verif. Cmd — tiap warning **bisa diklik untuk lompat ke section!**) dan **Pre-Flight Check** pada mode master.
+  - **Pinned `Must Not Change`** selalu tersedia (editable di master; rail terkunci saat view Delta) + pada view Delta: **Risk Gate Stamp** dan daftar **`Files Likely to Change`**.
+  - Tombol shortcut **Copy Agent Prompt (ringkas)** / **Copy Delta Prompt**.
 
-### 6.5 Halaman Export & Handoff (`/projects/[id]/export`)
+### 6.5 Prototype Studio (`/projects/[slug]/prototype`)
+- Layout full-height: sidebar daftar halaman (ekstrak dari PRD / tambah manual / hapus) + toolbar preview (`390px` mobile / `Desktop`, `Preview` | `HTML` | `Thinking`, mode `Free Roam` | `Scroll`, version/model tag, fullscreen, Copy, `.html`) + bar instruksi iterasi.
+- **Free Roam (default):** kanvas drafting bebas seperti Figma — artboard mengikuti tinggi penuh konten HTML (tanpa scroll di dalam iframe), unit `vh` dinormalisasi ke tinggi device (desktop 800 / mobile 844), drag untuk pan, scroll untuk pan, `Ctrl/⌘ + scroll` untuk zoom, tombol `Fit`/zoom 5–250%; iframe tampilan `sandbox=""`.
+- **Scroll:** prototype tetap di-scroll di dalam iframe (`sandbox=""`), bingkai desktop hingga 1280px (1440px saat fullscreen) / mobile 390px.
+- **Fullscreen:** overlay memenuhi viewport (Esc untuk tutup) dengan pilihan viewport dan mode kanvas yang sama.
+- **Thinking:** tab menampilkan token reasoning live selama generate/iterasi; otomatis kembali ke Preview setelah selesai.
+
+### 6.6 Halaman Export & Handoff (`/projects/[slug]/export`)
 Dibuat seperti *packaging desk*:
-- Kiri: Checklist file yang akan dibundel (`01-PRD.md`, `02-USER-FLOWS.md`, `03-TECH-SPEC.md`, `04-UI-SPEC.md`, `05-TASKS.md`, `AGENTS.md`, `deltas/DELTA-001.md`).
-- Kanan: Preview **Master Starter Prompt** (atau **Incremental Delta Prompt**) + 1 tombol utama `[Download .ZIP]` dan sekunder `[Copy Prompt]`, `[Export PDF]`, `[Bagikan Link]`.
+- Kiri: Checklist isi paket `.ZIP` — `PRD.md` (dengan frontmatter), `tasks.md`, `AGENT_PROMPT.txt` (ringkas default, merujuk `docs/spec/` + `AGENTS.md` repo), `DESIGN.md` (hanya `new`) atau `AGENTS.md repo` + `PARENT_DESIGN.md` (referensi read-only dari produk induk untuk non-new), `MUST_NOT_CHANGE.md`, `deltas/CR-*.md`, `prototypes/*.html`; bundle juga menyertakan `README.md` dan `BASELINE_SNAPSHOT.md` bila ada. Petunjuk: ekstrak ZIP ke `docs/spec/` di repo target lalu tempel `AGENT_PROMPT.txt`.
+- Kanan: Preview **Agent Prompt** dengan toggle `Ringkas` (default — hemat token input, merujuk file bundle) / `Lengkap` (embed PRD penuh untuk agent chat tanpa akses file), tombol utama `[Download .ZIP Bundle]` dan sekunder `[Copy Prompt]`, `PRD.md`, `DESIGN.md`, `tasks.md`, `Cetak / PDF` (print browser).
 
 ---
 

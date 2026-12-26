@@ -7,22 +7,23 @@ Aplikasi privat single-user untuk menyusun **PRD, DESIGN.md, dan prototype HTML*
 ## Fitur Utama
 
 ### Greenfield (`new`, `clone`)
-- Tulis ide atau pakai **19 template siap pakai** → **Klarifikasi AI** (5 pertanyaan keputusan dengan rekomendasi ★) → **Generate PRD** (streaming, auto-continue sampai 15 section lengkap) → **DESIGN.md** → **Prototype Studio** (HTML/CSS self-contained per halaman) → **Export / Agent Prompt**.
-- Mode `clone`: turunkan proyek baru dari **PRD selesai** yang sudah ada atau langsung dari **folder lokal / URL Git repo** (untuk rombak total / pindah stack), dengan badge `CLONE` terpisah.
+- Tulis ide atau pakai **19 template siap pakai** → **Klarifikasi AI** (5 pertanyaan keputusan dengan rekomendasi ★) → **Generate PRD** (streaming + tab **Thinking** live, auto-continue sampai 15 section lengkap) → **DESIGN.md** (khusus greenfield/clone) → **Prototype Studio** (HTML/CSS self-contained per halaman) → **Export / Agent Prompt**.
+- Mode `clone`: turunkan proyek baru dari **PRD selesai** yang sudah ada atau langsung dari **folder lokal / URL Git repo** (untuk rombak total / pindah stack), dengan badge `CLONE` terpisah. Clone Pola selalu menghasilkan proyek greenfield (`kind: "new"`); `DESIGN.md` sumber hanya disalin bila sumber memang `new`, dan preset visual sumber diwarisi bila tidak diganti.
 
 ### Brownfield Delta PRD (`feature`, `change`, Change Request `CR-xxx`)
 - Sumber konteks: **Recon repo lokal/Git aman 2-pass** (rekomendasi; `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*credentials*`, `*secret*` diblokir) atau **Snapshot upload/paste** (dengan masking secret otomatis).
 - **Risk Gate**: `SAFE` / `NEEDS_REVIEW` / `BLOCKED` (guardrail deterministik + LLM), plus rail **Must Not Change** yang dikunci dan **Pre-Flight Contradiction Check** sebelum generate.
 - Generate **Delta PRD** (streaming dengan dukungan batal `req.signal`), jawab pertanyaan terbuka per CR, lalu **Merge Delta** idempoten (`409` jika sudah digabung) kembali ke Master PRD.
+- **DESIGN.md tidak digenerate** untuk `feature`/`change`: kontrak visual mengikuti repo target (`AGENTS.md`/`CLAUDE.md`, `DESIGN.md` repo bila ada, komponen existing). Jika produk induk punya `DESIGN.md`, file itu disertakan sebagai **`PARENT_DESIGN.md`** referensi visual read-only (bukan `DESIGN.md` baru).
 - Impor kontrak repo otomatis/manual (mis. `AGENTS.md`) dan sumber URL Git didukung (di-clone ke cache lokal).
 
 ### Workspace Proyek
 - **Konteks & Klarifikasi**: tidak me-reset tab aktif saat data direfresh (`loadAll`), status `draft`/`final` tidak diturunkan saat menyimpan jawaban klarifikasi.
-- **PRD editor**: Preview · Tulis · Split · Versi (restore) · Diff · Thinking stream; autosave otomatis memperbarui validasi & Quality Score secara live; terjemahan ID ↔ EN; regenerasi per section.
-- **Inspector Rail**: Quality Score (Testability, Ambiguity, Readiness, Verif. Cmd), jump-link validasi yang otomatis menyesuaikan nomor section per jenis PRD (`new` 15 / `feature` 11 / `change` 9), Pre-Flight Check, pinned `Must Not Change`, dan **Copy Agent Prompt** (menggunakan format inkremental + `Files Likely to Change` di mode Delta).
-- **DESIGN.md**: **10 preset arah visual** dengan **DesignPresetPreview** (galeri pratinjau nyata, pilihan langsung tersimpan), generate streaming (8 section), preview/edit/simpan, validasi anti-AI-slop.
-- **Prototype Studio**: ekstrak daftar halaman dari PRD, generate/iterasi HTML via instruksi dengan **status progress SSE real-time** (`thinking` / jumlah karakter / auto-continue), preview dalam `<iframe sandbox="">` (tanpa script), unduh file.
-- **Export**: Markdown (`PRD.md`), **`DESIGN.md`**, `tasks.md`, `.ZIP` Bundle, dan **Agent Prompt** siap tempel ke coding agent.
+- **PRD editor**: Preview · Tulis · Split · Versi (restore) · Diff · Thinking (live reasoning stream `reasoning_content`/`reasoning`/`thinking`); autosave otomatis memperbarui validasi & Quality Score secara live; terjemahan ID ↔ EN; regenerasi per section.
+- **Inspector Rail**: Quality Score (Testability, Ambiguity, Readiness, Verif. Cmd), jump-link validasi yang otomatis menyesuaikan nomor section per jenis PRD (`new` 15 / `feature` 11 / `change` 9), Pre-Flight Check, pinned `Must Not Change`, dan **Copy Agent Prompt** (default **ringkas**, merujuk bundle `docs/spec/` + `AGENTS.md` repo; mode **Lengkap**/embed tersedia di halaman Export; format inkremental + `Files Likely to Change` di mode Delta).
+- **DESIGN.md (khusus `new`/`clone`)**: **10 preset arah visual** dengan **DesignPresetPreview** (galeri pratinjau nyata, pilihan langsung tersimpan), generate streaming (8 section) dengan tab **Thinking** live, preview/edit/simpan, validasi anti-AI-slop. Proyek `feature`/`change` tidak men-generate DESIGN.md; UI menampilkan kontrak visual repo + `PARENT_DESIGN.md` read-only bila tersedia. Saat generate prototype, `DESIGN.md` (atau `PARENT_DESIGN.md` read-only) bila ada, lalu preset visual terpilih, menang atas deskripsi visual di PRD.
+- **Prototype Studio**: ekstrak daftar halaman dari PRD, generate/iterasi HTML via instruksi dengan **status progress SSE real-time** (`thinking` / jumlah karakter / auto-continue) dan tab **Thinking** live; preview dalam `<iframe sandbox="">` (tanpa script) dengan viewport mobile **390×844** dan desktop **1280×800**; mode **Free Roam** (auto-height mengikuti seluruh konten tanpa scroll internal, drag pan, Ctrl/⌘+scroll zoom, Fit) dan **Scroll** (scroll di dalam iframe), fullscreen memenuhi viewport; unit `vh` dinormalisasi ke tinggi device agar layout tidak berlipat; salin/unduh HTML.
+- **Export**: Markdown (`PRD.md`), `DESIGN.md` (hanya `new`), `PARENT_DESIGN.md` (referensi read-only proyek induk untuk non-new), `tasks.md`, `.ZIP` bundle (`PRD.md`, `tasks.md`, `AGENT_PROMPT.txt`, `DESIGN.md`/`PARENT_DESIGN.md`, `README.md`, `MUST_NOT_CHANGE.md`, `BASELINE_SNAPSHOT.md` bila ada, `deltas/`, `prototypes/`), **Cetak / PDF** via print browser, dan **Agent Prompt** default **Ringkas** (merujuk `docs/spec/` + `AGENTS.md` repo) dengan toggle **Lengkap** (`embed=1`/`mode=full`) siap tempel ke coding agent.
 
 ---
 
@@ -56,7 +57,7 @@ npm run dev     # http://localhost:3000
 2. Memverifikasi native binding `better-sqlite3` (rebuild otomatis bila gagal).
 3. Menerapkan skema database via `drizzle-kit push`.
 
-Login memakai `APP_PASSWORD`. Konfigurasi LLM (base URL, API key, model) bisa diisi lewat env atau halaman **Settings**.
+Login memakai `APP_PASSWORD`. Konfigurasi LLM (base URL, API key, model) bisa diisi lewat env atau halaman **Settings**. Tombol **Test Koneksi** di Settings menguji nilai form yang sedang terlihat (base URL, API key, model, reasoning effort) tanpa perlu menyimpan dulu, menampilkan model yang benar-benar diuji, dan menolak base URL tidak valid dengan `422`.
 
 ### Environment Variables
 
@@ -94,15 +95,15 @@ src/
     settings/                   Pengaturan LLM & preferensi
     projects/new/               Form intake (new · clone PRD/repo · delta feature/change)
     projects/[slug]/            Workspace proyek (Konteks → Klarifikasi → PRD → Validasi → Design → Delta)
-      export/                   Export PRD.md / DESIGN.md / tasks.md / .ZIP / Agent Prompt
-      prototype/                Prototype Studio (SSE progress real-time + sandboxed iframe)
+      export/                   Export PRD.md / DESIGN.md / tasks.md / .ZIP / Agent Prompt (Ringkas default / Lengkap)
+      prototype/                Prototype Studio (SSE progress + tab Thinking; Free Roam auto-height / Scroll / fullscreen)
     api/
       projects/...              REST + SSE: generate, revise, design, prototype, changes (batched), versions, preflight, dll.
       recon/                    Probe & pick-folder untuk repo lokal
       settings/, llm-models/, templates/, login/, logout/
   components/                   AppShell, DesignPresetPreview, MarkdownPreview, PrototypePreview, RiskStamp, workspace/*
   lib/                          db (schema Drizzle), llm, prompts, sse, generator, validate, recon, delta, prototype, crypto
-docs/                           Dokumen desain & arsip lokal (draft awal pembangunan di-ignore)
+docs/                           Dokumen desain (DESIGN.md salinan identik) & draft awal pembangunan di-ignore
 data/                           SQLite lokal + cache clone repo (gitignored)
 scripts/setup.mjs               Setup idempoten
 ```
@@ -115,7 +116,7 @@ scripts/setup.mjs               Setup idempoten
 - Riwayat versi PRD tidak pernah dihapus; pemulihan versi selalu membuat versi baru dalam transaksi DB.
 - Konteks repo/snapshot dari luar dibungkus penanda `<untrusted_repo_context>` / `<repo_contract_data>` agar tidak diperlakukan sebagai instruksi.
 - Markdown dirender dengan HTML di-escape dan Mermaid `securityLevel: "strict"`.
-- Prototype HTML dirender di dalam `<iframe sandbox="">` tanpa `allow-scripts` / `allow-same-origin`.
+- Prototype HTML dirender di dalam `<iframe sandbox="">` tanpa `allow-scripts` / `allow-same-origin`. Iframe pengukur tinggi tersembunyi (offscreen, khusus membaca `scrollHeight` untuk Free Roam) memakai `sandbox="allow-same-origin"` tanpa `allow-scripts`; iframe yang terlihat tetap `sandbox=""`.
 - Semua data (DB, cache repo, `.env.local`) tersimpan lokal di mesin ini dan sudah di-ignore oleh Git.
 
 ---

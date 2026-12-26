@@ -2,8 +2,8 @@
 
 ## Product Scope
 Private single-user/internal PRD & Spec workspace combining:
-1. Greenfield (`new` 15 sec, `clone` 15 sec) — idea/template → clarify → PRD → DESIGN.md → sandboxed HTML prototype → tasks & export.
-2. Brownfield Delta PRD (`feature` 11 sec, `change` 9 sec, plus `change_requests` CR-xxx) — **Upload/Paste Snapshot** AND **2-Pass Safe Local/Git Repo Recon** → Risk Gate (`SAFE` / `NEEDS_REVIEW` / `BLOCKED`) → Pinned `Must Not Change` Rail → Pre-Flight Contradiction Check → Merge Shipped Delta back to Master PRD.
+1. Greenfield (`new` 15 sec, `clone` 15 sec — Clone Pola selalu `kind: "new"`) — idea/template → clarify → PRD → DESIGN.md (khusus greenfield) → sandboxed HTML prototype → tasks & export.
+2. Brownfield Delta PRD (`feature` 11 sec, `change` 9 sec, plus `change_requests` CR-xxx) — **Upload/Paste Snapshot** AND **2-Pass Safe Local/Git Repo Recon** → Risk Gate (`SAFE` / `NEEDS_REVIEW` / `BLOCKED`) → Pinned `Must Not Change` Rail → Pre-Flight Contradiction Check → Merge Shipped Delta back to Master PRD. Tidak generate `DESIGN.md`; kontrak visual mengikuti repo target, dan `PARENT_DESIGN.md` (jika induk punya DESIGN.md) hanya referensi read-only.
 
 ## Stack (Private App — Identical to PRDForge)
 - **Framework**: Next.js 14 App Router, React 18, TypeScript 5, Tailwind CSS 3.4.
@@ -31,7 +31,14 @@ Private single-user/internal PRD & Spec workspace combining:
 - `recon.ts` blocks `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*credentials*`, `*secret*`.
 - External repo/snapshot context wrapped in `<untrusted_repo_context>` / `<repo_contract_data>`.
 - `MarkdownPreview.tsx` escapes HTML and keeps Mermaid `securityLevel: "strict"`.
-- `PrototypePreview.tsx` renders HTML inside `<iframe sandbox="">` without `allow-scripts` or `allow-same-origin`.
+- `PrototypePreview.tsx` renders visible preview iframes inside `<iframe sandbox="">` without `allow-scripts` or `allow-same-origin`. Hidden offscreen measurement iframe uses `sandbox="allow-same-origin"` (still without `allow-scripts`) only to read `scrollHeight` for Free Roam auto-height; `vh` units are normalized to fixed device heights (desktop 800 / mobile 844), frames are desktop 1280×800 / mobile 390×844, Scroll mode keeps iframe-internal scroll, and fullscreen fills the viewport.
+- `designMdAllowed(kind)` is true only for `kind === "new"`. For `feature`/`change`, `POST`/`PUT /api/projects/[slug]/design` return `400`; `GET` returns `design_applicable: false` plus `parent_design_available` / `parent_project_name`; prompt and ZIP emit `PARENT_DESIGN.md` as read-only reference, never a new `DESIGN.md`.
+- Clone Pola (`POST /api/projects/clone`) always stores the new project as `meta.kind = "new"` (even when the source PRD is `feature`/`change`), copies the source `DESIGN.md` only when the source kind is `new`, inherits source `designPreset` unless overridden, and validates the copied baseline with the source kind while skipping `source_leakage`.
+- `agentPrompt()` defaults to compact mode (`embed: false`): references the extracted SpecCraft bundle (`docs/spec/PRD.md`, `tasks.md`, optional `DESIGN.md`/`PARENT_DESIGN.md`, `MUST_NOT_CHANGE.md`, `BASELINE_SNAPSHOT.md`, `deltas/`, `prototypes/`) plus repo `AGENTS.md`/`CLAUDE.md`; full embed is opt-in via `?embed=1` or `?mode=full`. `GET /api/projects/[slug]/export?mode=zip` writes compact `AGENT_PROMPT.txt`, `README.md`, `DESIGN.md` only for `new`, `PARENT_DESIGN.md` for non-new, plus `PRD.md`, `tasks.md`, `MUST_NOT_CHANGE.md` (if any), `BASELINE_SNAPSHOT.md` (if any), `deltas/`, and `prototypes/`.
+- Prototype visual prompt precedence: `DESIGN.md` (new) or `PARENT_DESIGN.md` (non-new, read-only) > selected `designPreset` guide > PRD visual wording; for non-new without parent DESIGN, falls back to `FALLBACK_DESIGN_CONTEXT`. `meta.designPreset` is persisted when a preset is chosen.
+- `pumpStream()` in `src/lib/sse.ts` forwards `delta.reasoning_content || delta.reasoning || delta.thinking` to SSE events `{ type: "thinking", text }`; streaming flows (PRD generate/revise/translate/section regenerate, DESIGN.md, Delta PRD, clarifications, Prototype Studio) expose a live **Thinking** tab.
+- `POST /api/settings` test connection accepts optional override fields `base_url`, `api_key`, `model`, `reasoning_effort`, tests the current form values, rejects invalid `base_url` with `422`, and returns `{ ok, model, reply }` where `model` is the tested model.
+- Keep contract docs synced on every push: whenever behavior, API, guardrails, or feature structure changes, update `AGENTS.md`, `README.md`, and `DESIGN.md` (plus identical `docs/DESIGN.md`). Draft docs in `docs/` that are gitignored are historical prototypes, not contracts.
 
 ## Verification Commands
 ```bash
