@@ -25,6 +25,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+    signal: req.signal,
     body: JSON.stringify({
       model: cfg.model,
       ...reasoningField(cfg),
@@ -48,29 +49,60 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      const send = (obj: Record<string, unknown>) => {
+        if (req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        } catch {}
+      };
       try {
+        send({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: Math.min(cfg.maxTokens, 16384) });
         const result = await pumpStream(
           upstream as Response,
-          (t) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`)),
-          undefined,
-          (t) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "thinking", text: t })}\n\n`))
+          (t) => send({ type: "content", text: t }),
+          (m) => send({ type: "warn", message: m }),
+          (t) => send({ type: "thinking", text: t })
         );
-        const content = result.content;
+        if (req.signal.aborted) return;
+        const content = result.content.trim();
+        if (!content) {
+          send({ type: "error", message: "Model mengembalikan output section kosong — section lama dipertahankan." });
+          return;
+        }
+        if (result.finish === "length") {
+          send({ type: "warn", message: "Output section terpotong (max_tokens) — periksa hasil bagian akhir." });
+        }
         const usage = result.usage;
-        // ganti hanya section terpilih di dokumen
-        const lines = src.contentMd.split("\n");
-        const secIdx = lines.findIndex((l) => l.startsWith("## ") && l.toLowerCase().includes(sectionHeading.toLowerCase().split(/[(&]/)[0].trim()));
+        // ganti hanya section terpilih di dokumen (hormati CRLF & abaikan # di dalam fenced code block)
+        const lines = src.contentMd.split(/\r?\n/);
+        const cleanHeadingInput = sectionHeading.replace(/^#+\s*/, "").replace(/^\d+[.)]?\s+/, "").trim();
+        const searchKey = cleanHeadingInput.toLowerCase().split(/[(&]/)[0].trim();
+        let inFence = false;
+        let secIdx = -1;
+        for (let i = 0; i < lines.length; i++) {
+          if (/^\s*```/.test(lines[i])) { inFence = !inFence; continue; }
+          if (inFence) continue;
+          if (lines[i].startsWith("## ") && lines[i].toLowerCase().includes(searchKey)) {
+            secIdx = i;
+            break;
+          }
+        }
         if (secIdx === -1) throw new Error(`Section "${sectionHeading}" tidak ditemukan di PRD aktif`);
         let end = lines.length;
+        inFence = false;
         for (let i = secIdx + 1; i < lines.length; i++) {
+          if (/^\s*```/.test(lines[i])) { inFence = !inFence; continue; }
+          if (inFence) continue;
           if (/^#{1,2}\s/.test(lines[i])) {
             end = i;
             break;
           }
         }
         const number = lines[secIdx].match(/^##\s+(\d+)\./)?.[1];
-        const headingLine = number ? `## ${number}. ${sectionHeading}` : `## ${sectionHeading}`;
-        const newSection = [headingLine, "", content.trim(), ""];
+        const headingLine = number ? `## ${number}. ${cleanHeadingInput}` : `## ${cleanHeadingInput}`;
+        // Buang heading duplikat jika model tetap menyertakannya di baris pertama
+        const strippedBody = content.replace(/^##\s+[^\r\n]+\r?\n+/, "").trim();
+        const newSection = [headingLine, "", strippedBody, ""];
         const before = lines.slice(0, secIdx);
         const after = lines.slice(end);
         const newMd = [...before, ...newSection, ...after].join("\n");
@@ -84,15 +116,14 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           promptTokens: usage?.prompt_tokens ?? null,
           completionTokens: usage?.completion_tokens ?? null,
         });
-        controller.enqueue(
-          encoder.encode(
-            `data: ${JSON.stringify({ type: "done", version_no: saved.versionNo, changed_section: sectionHeading, validations: formatChecks(saved.checks) })}\n\n`
-          )
-        );
+        send({ type: "done", version_no: saved.versionNo, changed_section: sectionHeading, validations: formatChecks(saved.checks) });
       } catch (err) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message: err instanceof Error ? err.message : String(err) })}\n\n`));
+        if (!req.signal.aborted) {
+          send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+        }
+      } finally {
+        try { controller.close(); } catch {}
       }
-      controller.close();
     },
   });
 

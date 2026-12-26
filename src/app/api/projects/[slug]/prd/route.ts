@@ -3,7 +3,10 @@ import { db } from "@/lib/db";
 import { projects, prdVersions, validationResults } from "@/lib/db/schema";
 import { uuid } from "@/lib/crypto";
 import { eq } from "drizzle-orm";
-import { latestVersion } from "@/lib/generator";
+import { latestVersion, saveVersion } from "@/lib/generator";
+import { validateByKind, computePrdMetrics } from "@/lib/validate";
+import { normalizeKind } from "@/lib/prompts";
+import { formatChecks } from "@/lib/sse";
 
 export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
@@ -17,27 +20,29 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
 
   // update konten versi terakhir bila tidak minta versi baru; kalau tidak, buat snapshot manual_save
   if (last && !makeVersion) {
-    db.update(prdVersions).set({ contentMd: content }).where(eq(prdVersions.id, last.id)).run();
-    db.delete(validationResults).where(eq(validationResults.prdVersionId, last.id)).run();
-    // validasi ulang tanpa bikin versi: simpan hasil validasi sesuai kind proyek
-    const { validateByKind, computePrdMetrics } = await import("@/lib/validate");
-    const { normalizeKind } = await import("@/lib/prompts");
-    const { formatChecks } = await import("@/lib/sse");
     const kind = normalizeKind(project.meta?.kind);
+    const savedAt = Date.now();
     // Proyek hasil Clone Pola memang menyalin PRD sumber, jadi bukan dianggap "kebocoran nama sumber".
-    const srcName = kind === "new" && project.sourceProjectId && !project.cloneOptions
-      ? db.select({ name: projects.name }).from(projects).where(eq(projects.id, project.sourceProjectId)).get()?.name ?? null
-      : null;
-    const checks = validateByKind(content, last.language, kind, srcName);
-    for (const c of checks) {
-      db.insert(validationResults)
-        .values({ id: uuid(), prdVersionId: last.id, checkKey: c.key, status: c.status, detail: c.detail })
-        .run();
-    }
+    const checks = db.transaction((tx) => {
+      tx.update(prdVersions).set({ contentMd: content }).where(eq(prdVersions.id, last.id)).run();
+      tx.delete(validationResults).where(eq(validationResults.prdVersionId, last.id)).run();
+      const srcName =
+        kind === "new" && project.sourceProjectId && !project.cloneOptions
+          ? tx.select({ name: projects.name }).from(projects).where(eq(projects.id, project.sourceProjectId)).get()?.name ?? null
+          : null;
+      const computed = validateByKind(content, last.language, kind, srcName);
+      for (const c of computed) {
+        tx.insert(validationResults)
+          .values({ id: uuid(), prdVersionId: last.id, checkKey: c.key, status: c.status, detail: c.detail })
+          .run();
+      }
+      tx.update(projects).set({ updatedAt: savedAt }).where(eq(projects.id, project.id)).run();
+      return computed;
+    });
     const formatted = formatChecks(checks);
     return NextResponse.json({
       version_no: last.versionNo,
-      saved_at: Date.now(),
+      saved_at: savedAt,
       revalidated: true,
       checks: formatted,
       validations: formatted,
@@ -45,9 +50,6 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
     });
   }
 
-  const { saveVersion } = await import("@/lib/generator");
-  const { formatChecks } = await import("@/lib/sse");
-  const { computePrdMetrics } = await import("@/lib/validate");
   const targetLang = last?.language ?? project.outputLanguage;
   const saved = await saveVersion({
     projectId: project.id,

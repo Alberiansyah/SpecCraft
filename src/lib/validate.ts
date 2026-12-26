@@ -34,14 +34,22 @@ export function parseSections(md: string): { heading: string; number: number | n
   const lines = md.split(/\r?\n/);
   const out: { heading: string; number: number | null; body: string; line: number }[] = [];
   let cur: { heading: string; number: number | null; body: string[]; line: number } | null = null;
+  let inFence = false;
   for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^##\s+(?:(\d+)\.\s+)?(.+)$/);
-    if (m && (m[1] || /asumsi|assumption/i.test(m[2]))) {
-      if (cur) out.push({ heading: cur.heading, number: cur.number, body: cur.body.join("\n").trim(), line: cur.line });
-      cur = { heading: m[2].trim(), number: m[1] ? Number(m[1]) : null, body: [], line: i + 1 };
-    } else if (cur) {
-      cur.body.push(lines[i]);
+    if (/^\s*```/.test(lines[i])) {
+      inFence = !inFence;
+      if (cur) cur.body.push(lines[i]);
+      continue;
     }
+    if (!inFence) {
+      const m = lines[i].match(/^##\s+(?:(\d+)\.\s+)?(.+)$/);
+      if (m && (m[1] || /asumsi|assumption/i.test(m[2]))) {
+        if (cur) out.push({ heading: cur.heading, number: cur.number, body: cur.body.join("\n").trim(), line: cur.line });
+        cur = { heading: m[2].trim(), number: m[1] ? Number(m[1]) : null, body: [], line: i + 1 };
+        continue;
+      }
+    }
+    if (cur) cur.body.push(lines[i]);
   }
   if (cur) out.push({ heading: cur.heading, number: cur.number, body: cur.body.join("\n").trim(), line: cur.line });
   return out;
@@ -86,9 +94,15 @@ function countCriteria(md: string, sections: ReturnType<typeof parseSections>): 
     .filter((s) => /fitur|feature|kebutuhan fungsional|functional requirement|user stories|acceptance/i.test(s.heading))
     .map((s) => s.body)
     .join("\n") || md;
-  const checkboxes = (scopeText.match(/^\s*[-*]\s*\[.\]/gm) ?? []).length;
-  const gwt = (scopeText.match(/(^|\n)\s*(?:\d+[.)]\s*|[-*]\s*)?(?:\*\*)?(?:Given|Diberikan)(?:\*\*)?/gi) ?? []).length;
-  return { checkboxes, gwt, total: checkboxes + gwt, line: feat?.line ?? null };
+  const lines = scopeText.split(/\r?\n/);
+  const checkboxLines = new Set<number>();
+  const gwtLines = new Set<number>();
+  lines.forEach((line, idx) => {
+    if (/^\s*[-*]\s*\[.\]/.test(line)) checkboxLines.add(idx);
+    if (/^\s*(?:\d+[.)]\s*|[-*]\s*(?:\[.\]\s*)?)?(?:\*\*)?(?:Given|Diberikan)(?:\*\*)?\b/i.test(line)) gwtLines.add(idx);
+  });
+  const uniqueLines = new Set<number>([...Array.from(checkboxLines), ...Array.from(gwtLines)]);
+  return { checkboxes: checkboxLines.size, gwt: gwtLines.size, total: uniqueLines.size, line: feat?.line ?? null };
 }
 
 function checkMermaidDiagrams(md: string): { count: number; types: string[] } {

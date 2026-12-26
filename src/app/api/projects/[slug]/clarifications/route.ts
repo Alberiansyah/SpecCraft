@@ -13,23 +13,30 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
   const body = await req.json().catch(() => ({}));
   const answers: { order_no: number; answer: string | null }[] = Array.isArray(body.answers) ? body.answers : [];
   const rows = db.select().from(clarifications).where(eq(clarifications.projectId, project.id)).all();
-  let saved = 0;
-  for (const a of answers) {
-    const orderNo = Number(a.order_no);
-    if (!Number.isInteger(orderNo)) continue;
-    const row = rows.find((c) => c.orderNo === orderNo);
-    if (!row) continue;
-    db.update(clarifications)
-      .set({
-        answer: a.answer === null || a.answer === "" ? null : String(a.answer),
-        answeredAt: a.answer ? Date.now() : null,
-      })
-      .where(eq(clarifications.id, row.id))
-      .run();
-    saved++;
-  }
   const nextStatus = project.status === "draft" || project.status === "final" ? project.status : "klarifikasi";
-  db.update(projects).set({ status: nextStatus, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+  const saved = db.transaction((tx) => {
+    let count = 0;
+    for (const a of answers) {
+      const orderNo = Number(a.order_no);
+      if (!Number.isInteger(orderNo)) continue;
+      const row = rows.find((c) => c.orderNo === orderNo);
+      if (!row) continue;
+      const hasAns =
+        typeof a.answer === "string"
+          ? a.answer.trim().length > 0
+          : a.answer !== null && a.answer !== undefined;
+      tx.update(clarifications)
+        .set({
+          answer: hasAns ? String(a.answer) : null,
+          answeredAt: hasAns ? Date.now() : null,
+        })
+        .where(eq(clarifications.id, row.id))
+        .run();
+      count++;
+    }
+    tx.update(projects).set({ status: nextStatus, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+    return count;
+  });
   return NextResponse.json({ saved, project_status: nextStatus });
 }
 

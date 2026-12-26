@@ -112,6 +112,7 @@ export async function saveVersion(opts: {
         .values({ id: uuid(), prdVersionId: id, checkKey: c.key, status: c.status, detail: c.detail })
         .run();
     }
+    tx.update(projects).set({ updatedAt: Date.now() }).where(eq(projects.id, opts.projectId)).run();
     return { id, versionNo, checks };
   });
 }

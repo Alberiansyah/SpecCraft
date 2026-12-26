@@ -1,8 +1,8 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
-import { Check, Sparkles } from "lucide-react";
-import { DESIGN_PRESETS } from "@/lib/prompts";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronUp, Eye, EyeOff, Sparkles } from "lucide-react";
+import { DESIGN_PRESETS, DESIGN_PRESET_CATEGORIES, type DesignPresetCategory } from "@/lib/prompts";
 
 const SERIF = "var(--font-serif), Georgia, serif";
 const SANS = "var(--font-sans), ui-sans-serif, system-ui, sans-serif";
@@ -482,25 +482,265 @@ function TerminalMonoPreview() {
   );
 }
 
+function NeoBrutalistPreview() {
+  return (
+    <Frame bg="#FFFDF7" style={{ padding: 9, color: "#111111" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span style={{ fontSize: 7, fontWeight: 800, background: "#F5D90A", border: "1.5px solid #111111", padding: "1.5px 5px", boxShadow: "2px 2px 0 #111111" }}>
+          LIVE NOW
+        </span>
+        <span style={{ fontSize: 6.5, fontFamily: MONO, fontWeight: 700 }}>VOL.08</span>
+      </div>
+      <div style={{ marginTop: 8, background: "#FFFFFF", border: "2px solid #111111", boxShadow: "3px 3px 0 #111111", padding: "7px 8px" }}>
+        <div style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em" }}>
+          SHIP FAST.
+          <br />
+          NO FLUFF.
+        </div>
+        <div style={{ display: "flex", gap: 5, marginTop: 7 }}>
+          <span style={{ background: "#111111", color: "#FFFDF7", fontSize: 7, fontWeight: 700, padding: "3px 7px", border: "1.5px solid #111111" }}>
+            BUAT SPEC →
+          </span>
+          <span style={{ background: "#FF6B4A", color: "#111111", fontSize: 7, fontWeight: 700, padding: "3px 6px", border: "1.5px solid #111111" }}>
+            DEMO
+          </span>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+function NordicCalmPreview() {
+  return (
+    <Frame bg="#F6F7F8" style={{ padding: "10px 11px", color: "#1F2933" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span style={{ fontSize: 7.5, fontWeight: 600, color: "#2B4C59", letterSpacing: "0.02em" }}>Fjord HR</span>
+        <span style={{ fontSize: 6.5, color: "#7B8794" }}>Tim · Cuti</span>
+      </div>
+      <div style={{ background: "#FFFFFF", border: "1px solid #E2E6E9", borderRadius: 8, padding: "9px 10px", marginTop: 8 }}>
+        <div style={{ fontSize: 11.5, fontWeight: 500, letterSpacing: "-0.015em", lineHeight: 1.2 }}>
+          Minggu ini tenang &amp; terjadwal.
+        </div>
+        <div style={{ display: "flex", gap: 5, marginTop: 8 }}>
+          <div style={{ flex: 1, background: "#EEF2F4", borderRadius: 6, padding: "4px 6px" }}>
+            <div style={{ fontSize: 6, color: "#616E7C" }}>Hadir</div>
+            <div style={{ fontSize: 9.5, fontWeight: 600, color: "#2B4C59" }}>96%</div>
+          </div>
+          <div style={{ flex: 1, background: "#EEF2F4", borderRadius: 6, padding: "4px 6px" }}>
+            <div style={{ fontSize: 6, color: "#616E7C" }}>Cuti aktif</div>
+            <div style={{ fontSize: 9.5, fontWeight: 600, color: "#2B4C59" }}>2</div>
+          </div>
+          <span style={{ alignSelf: "center", background: "#2B4C59", color: "#FFFFFF", fontSize: 7, fontWeight: 500, padding: "4px 8px", borderRadius: 6 }}>
+            Ajukan
+          </span>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+function BentoModularPreview() {
+  return (
+    <Frame bg="#F5F5F7" style={{ padding: 8, color: "#18181B" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gridTemplateRows: "1fr 1fr", gap: 5, height: "100%" }}>
+        <div style={{ gridRow: "1 / 3", background: "#FFFFFF", border: "1px solid #E4E4E7", borderRadius: 8, padding: "7px 8px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+          <div>
+            <div style={{ fontSize: 6.5, color: "#71717A" }}>Pendapatan</div>
+            <div style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: "-0.03em", fontVariantNumeric: "tabular-nums" }}>Rp42,8jt</div>
+          </div>
+          <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 34 }}>
+            {[38, 60, 48, 82, 66, 95].map((h, i) => (
+              <i key={i} style={{ flex: 1, height: `${h}%`, borderRadius: 2, background: i === 5 ? "#2563EB" : "#E4E4E7", display: "block" }} />
+            ))}
+          </div>
+        </div>
+        <div style={{ background: "#18181B", color: "#FFFFFF", borderRadius: 8, padding: "6px 7px" }}>
+          <div style={{ fontSize: 6, color: "#A1A1AA" }}>Konversi</div>
+          <div style={{ fontSize: 12, fontWeight: 700, fontVariantNumeric: "tabular-nums", marginTop: 1 }}>6.4%</div>
+        </div>
+        <div style={{ background: "#FFFFFF", border: "1px solid #E4E4E7", borderRadius: 8, padding: "6px 7px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+          <div style={{ fontSize: 6, color: "#71717A" }}>Order aktif</div>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "#2563EB", fontVariantNumeric: "tabular-nums" }}>128 →</div>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+function SwissGridPreview() {
+  return (
+    <Frame bg="#FFFFFF" style={{ padding: "8px 10px", color: "#111111" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontFamily: MONO, fontSize: 6.5, letterSpacing: "0.08em" }}>
+        <span>INDEX / 01</span>
+        <span style={{ color: "#D9261C", fontWeight: 700 }}>■ AKTIF</span>
+      </div>
+      <div style={{ height: 1, background: "#111111", margin: "5px 0 6px" }} />
+      <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: 8 }}>
+        <div>
+          <div style={{ fontSize: 15, fontWeight: 700, lineHeight: 0.96, letterSpacing: "-0.03em" }}>
+            Sistem
+            <br />
+            Inventaris
+          </div>
+          <div style={{ fontSize: 6.5, color: "#525252", marginTop: 5 }}>Grid presisi, angka rata kiri.</div>
+        </div>
+        <div style={{ borderLeft: "1px solid #111111", paddingLeft: 6, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+          <div>
+            <div style={{ fontFamily: MONO, fontSize: 11, fontWeight: 700 }}>048</div>
+            <div style={{ fontSize: 6, color: "#525252" }}>Modul inti</div>
+          </div>
+          <span style={{ background: "#D9261C", color: "#FFFFFF", fontSize: 6.5, fontWeight: 700, padding: "2.5px 5px", display: "inline-block", textAlign: "center" }}>
+            BUKA
+          </span>
+        </div>
+      </div>
+      <div style={{ height: 1, background: "#111111", marginTop: 8 }} />
+    </Frame>
+  );
+}
+
+function BotanicalOrganicPreview() {
+  return (
+    <Frame bg="#F4F2EC" style={{ padding: "9px 10px", color: "#233228" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 6.5, letterSpacing: "0.1em", textTransform: "uppercase", color: "#5B6B5F" }}>
+        <span>Kebun &amp; Rasa</span>
+        <span>Menu</span>
+      </div>
+      <div style={{ height: 1, background: "#D8D1C2", margin: "5px 0 6px" }} />
+      <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontFamily: SERIF, fontSize: 13.5, fontWeight: 500, lineHeight: 1.12 }}>
+            Bahan lokal, musim ini.
+          </div>
+          <div style={{ fontSize: 6.8, color: "#5B6B5F", marginTop: 4, lineHeight: 1.4 }}>
+            Palet linen &amp; sage hangat untuk F&amp;B artisan.
+          </div>
+          <span style={{ display: "inline-block", marginTop: 6, background: "#2D5A3D", color: "#F4F2EC", fontSize: 7, fontWeight: 500, padding: "3px 8px", borderRadius: 99 }}>
+            Pesan Meja
+          </span>
+        </div>
+        <div style={{ width: 46, borderRadius: "18px 18px 4px 4px", background: "#C7B299", border: "1px solid #B39B7E", display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: 6 }}>
+          <i style={{ width: 16, height: 22, borderRadius: 10, background: "#2D5A3D", opacity: 0.85, display: "block" }} />
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+function WarmFintechPreview() {
+  return (
+    <Frame bg="#FAF8F4" style={{ padding: "8px 10px", color: "#1E293B" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 6.5, fontFamily: MONO, color: "#64748B" }}>
+        <span>KAS HARIAN</span>
+        <span style={{ color: "#0F5132", fontWeight: 600 }}>● SEIMBANG</span>
+      </div>
+      <div style={{ marginTop: 5, background: "#FFFFFF", border: "1px solid #DFDAD0", borderRadius: 6, padding: "6px 8px" }}>
+        <div style={{ fontSize: 6.5, color: "#64748B" }}>Saldo Bersih</div>
+        <div style={{ fontSize: 13.5, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "#0F5132", letterSpacing: "-0.02em" }}>
+          Rp18.450.000
+        </div>
+      </div>
+      <div style={{ marginTop: 5, fontFamily: MONO, fontSize: 6.5 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", padding: "2.5px 2px", borderBottom: "1px solid #EAE5DC" }}>
+          <span>Penjualan QRIS</span>
+          <span style={{ color: "#0F5132" }}>+1.240.000</span>
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", padding: "2.5px 2px" }}>
+          <span>Belanja bahan</span>
+          <span style={{ color: "#992024" }}>−320.000</span>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+function ObsidianProPreview() {
+  return (
+    <Frame bg="#0E0F11" style={{ padding: "9px 10px", color: "#E4E6EB" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+        <i style={{ width: 6, height: 6, borderRadius: 99, background: "#38BDF8", display: "block" }} />
+        <span style={{ fontSize: 7.5, fontWeight: 600 }}>Obsidian Workbench</span>
+        <span style={{ marginLeft: "auto", fontFamily: MONO, fontSize: 6, color: "#8B929E" }}>v3.0</span>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "0.7fr 1.3fr", gap: 5, marginTop: 7, height: 76 }}>
+        <div style={{ background: "#16181C", border: "1px solid #262930", borderRadius: 5, padding: 5, fontSize: 6, color: "#8B929E", display: "flex", flexDirection: "column", gap: 3 }}>
+          <span style={{ color: "#E4E6EB", background: "#22252B", padding: "2px 4px", borderRadius: 3 }}>Overview</span>
+          <span style={{ padding: "1px 4px" }}>Pipelines</span>
+          <span style={{ padding: "1px 4px" }}>Logs</span>
+        </div>
+        <div style={{ background: "#16181C", border: "1px solid #262930", borderRadius: 5, padding: 6 }}>
+          <div style={{ fontSize: 7, fontWeight: 600 }}>Deploy #412</div>
+          <div style={{ fontSize: 6, color: "#8B929E", marginTop: 1 }}>Build selesai · 1.8s</div>
+          <div style={{ height: 4, background: "#262930", borderRadius: 2, marginTop: 8, overflow: "hidden" }}>
+            <div style={{ width: "78%", height: "100%", background: "#38BDF8" }} />
+          </div>
+          <div style={{ display: "inline-block", marginTop: 8, fontFamily: MONO, fontSize: 6, color: "#38BDF8", border: "1px solid #1E4963", padding: "1.5px 5px", borderRadius: 3 }}>
+            READY
+          </div>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+function RetroPaperPreview() {
+  return (
+    <Frame bg="#F3EFE6" style={{ padding: "8px 10px", color: "#1D2A38" }}>
+      <div style={{ borderTop: "2px solid #1D3557", borderBottom: "1px solid #1D3557", padding: "2px 0", display: "flex", justifyContent: "space-between", fontFamily: MONO, fontSize: 6, letterSpacing: "0.08em", color: "#1D3557" }}>
+        <span>ARSIP · NO.12</span>
+        <span style={{ color: "#B23A2B", fontWeight: 700 }}>TERVERIFIKASI</span>
+      </div>
+      <div style={{ fontFamily: SERIF, fontSize: 14, fontWeight: 600, lineHeight: 1.08, marginTop: 7, color: "#1D3557" }}>
+        Catatan Riset &amp; Katalog Produk
+      </div>
+      <div style={{ fontSize: 6.8, color: "#4A5568", marginTop: 4, lineHeight: 1.4 }}>
+        Tipografi arsip klasik, garis ganda, stempel indeks.
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
+        <span style={{ border: "1px solid #B23A2B", color: "#B23A2B", fontFamily: MONO, fontSize: 6, padding: "2px 5px", letterSpacing: "0.06em" }}>
+          STAMP 2026
+        </span>
+        <span style={{ fontFamily: MONO, fontSize: 6, color: "#1D3557" }}>HAL. 01—08</span>
+      </div>
+    </Frame>
+  );
+}
+
 /** Pratinjau mini-UI live untuk setiap arah visual DESIGN.md. */
 export function PresetPreview({ id }: { id: string }) {
   switch (id) {
     case "crisp-minimal":
       return <CrispMinimalPreview />;
+    case "nordic-calm":
+      return <NordicCalmPreview />;
+    case "bento-modular":
+      return <BentoModularPreview />;
     case "editorial-warm":
       return <EditorialWarmPreview />;
-    case "dense-workspace":
-      return <DenseWorkspacePreview />;
-    case "clean-consumer":
-      return <CleanConsumerPreview />;
-    case "technical-blueprint":
-      return <TechnicalBlueprintPreview />;
     case "editorial-bold":
       return <EditorialBoldPreview />;
-    case "refined-dark":
-      return <RefinedDarkPreview />;
+    case "swiss-grid":
+      return <SwissGridPreview />;
+    case "botanical-organic":
+      return <BotanicalOrganicPreview />;
+    case "retro-paper":
+      return <RetroPaperPreview />;
+    case "dense-workspace":
+      return <DenseWorkspacePreview />;
+    case "technical-blueprint":
+      return <TechnicalBlueprintPreview />;
+    case "warm-fintech":
+      return <WarmFintechPreview />;
+    case "clean-consumer":
+      return <CleanConsumerPreview />;
     case "playful-warm":
       return <PlayfulWarmPreview />;
+    case "neo-brutalist":
+      return <NeoBrutalistPreview />;
+    case "refined-dark":
+      return <RefinedDarkPreview />;
+    case "obsidian-pro":
+      return <ObsidianProPreview />;
     case "terminal-mono":
       return <TerminalMonoPreview />;
     default:
@@ -508,55 +748,198 @@ export function PresetPreview({ id }: { id: string }) {
   }
 }
 
-/** Galeri kartu berisi pratinjau nyata tiap arah visual, bisa dipilih. */
+/** Galeri kartu berisi pratinjau nyata tiap arah visual — mendukung mode sembunyikan/tampilkan & filter kategori. */
 export function DesignPresetGallery({
   value,
   onChange,
+  collapsible = false,
+  defaultOpen = true,
 }: {
   value: string;
   onChange: (id: string) => void;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }) {
+  const [open, setOpen] = useState(collapsible ? defaultOpen : true);
+  const [category, setCategory] = useState<"all" | DesignPresetCategory>("all");
+
+  const activePreset = useMemo(
+    () => DESIGN_PRESETS.find((p) => p.id === value) ?? DESIGN_PRESETS[0],
+    [value]
+  );
+
+  const filtered = useMemo(() => {
+    if (category === "all") return DESIGN_PRESETS;
+    return DESIGN_PRESETS.filter((p) => p.category === category);
+  }, [category]);
+
+  const counts = useMemo(() => {
+    const map: Record<string, number> = { all: DESIGN_PRESETS.length };
+    for (const p of DESIGN_PRESETS) {
+      map[p.category] = (map[p.category] ?? 0) + 1;
+    }
+    return map;
+  }, []);
+
   return (
-    <div role="radiogroup" aria-label="Pilih arah visual DESIGN.md" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-      {DESIGN_PRESETS.map((p) => {
-        const selected = value === p.id;
-        return (
-          <button
-            key={p.id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            onClick={() => onChange(p.id)}
-            className="text-left rounded-panel p-2.5 transition-colors flex flex-col gap-2"
-            style={{
-              background: "var(--bg-surface)",
-              border: `1px solid ${selected ? "var(--accent-primary)" : "var(--border-default)"}`,
-              boxShadow: selected ? "0 0 0 2px var(--accent-soft)" : "none",
-            }}
-          >
+    <div className="space-y-3">
+      {collapsible && (
+        <div
+          className="rounded-panel p-3 flex flex-wrap items-center justify-between gap-3 transition-colors"
+          style={{
+            background: "var(--bg-subtle)",
+            border: "1px solid var(--border-default)",
+          }}
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <div
-              className="relative rounded-[6px] overflow-hidden"
-              style={{ border: "1px solid var(--border-subtle)" }}
+              className="flex items-center shrink-0 rounded-[5px] overflow-hidden"
+              style={{ border: "1px solid var(--border-strong)" }}
+              aria-hidden
             >
-              <PresetPreview id={p.id} />
-              {selected && (
-                <span
-                  className="absolute top-1.5 right-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full"
-                  style={{ background: "var(--accent-primary)", color: "var(--on-accent)" }}
-                >
-                  <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
-                </span>
-              )}
+              {activePreset.swatches.map((hex, i) => (
+                <span key={`${hex}-${i}`} className="block w-4 h-7" style={{ background: hex }} />
+              ))}
             </div>
             <div className="min-w-0">
-              <div className="text-[12.5px] font-medium leading-snug">{p.label}</div>
-              <p className="text-[11.5px] mt-0.5 leading-snug" style={{ color: "var(--ink-muted)" }}>
-                {p.desc}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[13px] font-medium truncate" style={{ color: "var(--ink-primary)" }}>
+                  {activePreset.label}
+                </span>
+                <span className="sc-tag !text-[10px]" style={{ background: "var(--bg-surface)" }}>
+                  Terpilih
+                </span>
+              </div>
+              <p className="text-[11.5px] truncate mt-0.5" style={{ color: "var(--ink-muted)" }}>
+                {activePreset.desc}
               </p>
             </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="sc-btn !py-1.5 !px-3 text-[12px] shrink-0"
+            style={
+              open
+                ? undefined
+                : {
+                    background: "var(--bg-surface)",
+                    borderColor: "var(--border-strong)",
+                    color: "var(--ink-primary)",
+                  }
+            }
+          >
+            {open ? (
+              <>
+                <EyeOff className="w-3.5 h-3.5" strokeWidth={1.6} />
+                Sembunyikan Preview
+                <ChevronUp className="w-3.5 h-3.5 opacity-70" strokeWidth={1.6} />
+              </>
+            ) : (
+              <>
+                <Eye className="w-3.5 h-3.5" strokeWidth={1.6} />
+                Tampilkan Preview ({DESIGN_PRESETS.length})
+                <ChevronDown className="w-3.5 h-3.5 opacity-70" strokeWidth={1.6} />
+              </>
+            )}
           </button>
-        );
-      })}
+        </div>
+      )}
+
+      {open && (
+        <div className="space-y-2.5">
+          {/* Category Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter kategori arah visual">
+            {DESIGN_PRESET_CATEGORIES.map((cat) => {
+              const active = category === cat.id;
+              const n = counts[cat.id] ?? 0;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setCategory(cat.id)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-tag text-[11.5px] font-medium border transition-colors"
+                  style={{
+                    background: active ? "var(--ink-primary)" : "var(--bg-surface)",
+                    borderColor: active ? "var(--ink-primary)" : "var(--border-default)",
+                    color: active ? "var(--bg-canvas)" : "var(--ink-secondary)",
+                  }}
+                >
+                  <span>{cat.label}</span>
+                  <span
+                    className="font-mono text-[10px]"
+                    style={{ opacity: active ? 0.78 : 0.65 }}
+                  >
+                    {n}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Pilih arah visual DESIGN.md"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
+          >
+            {filtered.map((p) => {
+              const selected = value === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => onChange(p.id)}
+                  className="text-left rounded-panel p-2.5 transition-colors flex flex-col gap-2"
+                  style={{
+                    background: "var(--bg-surface)",
+                    border: `1px solid ${selected ? "var(--accent-primary)" : "var(--border-default)"}`,
+                    boxShadow: selected ? "0 0 0 2px var(--accent-soft)" : "none",
+                  }}
+                >
+                  <div
+                    className="relative rounded-[6px] overflow-hidden"
+                    style={{ border: "1px solid var(--border-subtle)" }}
+                  >
+                    <PresetPreview id={p.id} />
+                    {selected && (
+                      <span
+                        className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 h-5 rounded-full font-mono text-[9.5px] font-semibold"
+                        style={{ background: "var(--accent-primary)", color: "var(--on-accent)" }}
+                      >
+                        <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                        Dipilih
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12.5px] font-medium leading-snug truncate">{p.label}</span>
+                      <span className="flex items-center shrink-0 gap-0.5" aria-hidden>
+                        {p.swatches.map((hex, i) => (
+                          <i
+                            key={`${hex}-${i}`}
+                            className="block w-2.5 h-2.5 rounded-full"
+                            style={{ background: hex, border: "1px solid rgba(0,0,0,0.14)" }}
+                          />
+                        ))}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] mt-0.5 leading-snug line-clamp-2" style={{ color: "var(--ink-muted)" }}>
+                      {p.desc}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

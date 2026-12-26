@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { makeSessionToken } from "@/lib/session";
+import { makeSessionToken, timingSafeEqualStr } from "@/lib/session";
 
 const COOKIE = "forge_session";
 const VALID = process.env.APP_PASSWORD ?? "";
@@ -13,7 +13,7 @@ export async function middleware(req: NextRequest) {
     // Sudah login → jangan tampilkan form login lagi, lempar ke dashboard.
     if (VALID) {
       const token = req.cookies.get(COOKIE)?.value;
-      if (token && token === (await makeSessionToken(VALID))) {
+      if (token && timingSafeEqualStr(token, await makeSessionToken(VALID))) {
         const url = req.nextUrl.clone();
         url.pathname = "/";
         return NextResponse.redirect(url);
@@ -24,7 +24,7 @@ export async function middleware(req: NextRequest) {
   if (!VALID) return NextResponse.next(); // tanpa APP_PASSWORD → terbuka (dev)
   const token = req.cookies.get(COOKIE)?.value;
   const expected = await makeSessionToken(VALID);
-  if (token === expected) return NextResponse.next();
+  if (token && timingSafeEqualStr(token, expected)) return NextResponse.next();
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

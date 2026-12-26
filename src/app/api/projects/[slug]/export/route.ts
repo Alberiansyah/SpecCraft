@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { projects, changeRequests, changeImpactedFiles, pagePrototypes } from "@/lib/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { latestVersion } from "@/lib/generator";
 import { generateTasksMd } from "@/lib/tasks";
 import { agentPrompt, designMdAllowed, normalizeKind } from "@/lib/prompts";
@@ -90,13 +90,24 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
       );
     }
 
-    for (const cr of crs) {
-      if (!cr.deltaPrdMarkdown?.trim()) continue;
-      const files = db
+    const crIds = crs.filter((c) => c.deltaPrdMarkdown?.trim()).map((c) => c.id);
+    const filesByCr = new Map<string, { filePath: string; changeType: string; note: string | null }[]>();
+    if (crIds.length) {
+      const allFiles = db
         .select()
         .from(changeImpactedFiles)
-        .where(eq(changeImpactedFiles.changeRequestId, cr.id))
+        .where(inArray(changeImpactedFiles.changeRequestId, crIds))
         .all();
+      for (const f of allFiles) {
+        const list = filesByCr.get(f.changeRequestId) ?? [];
+        list.push({ filePath: f.filePath, changeType: f.changeType, note: f.note });
+        filesByCr.set(f.changeRequestId, list);
+      }
+    }
+
+    for (const cr of crs) {
+      if (!cr.deltaPrdMarkdown?.trim()) continue;
+      const files = filesByCr.get(cr.id) ?? [];
       zip.file(`deltas/${cr.crCode}.md`, `# ${cr.crCode} — ${cr.title}\n\nRisk Gate: \`${cr.riskLevel.toUpperCase()}\`\nStatus: \`${cr.status}\`\n\n${cr.deltaPrdMarkdown}`);
       zip.file(
         `deltas/${cr.crCode}-AGENT-PROMPT.txt`,
@@ -106,7 +117,7 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
           title: cr.title,
           riskLevel: cr.riskLevel,
           mustNotChange: cr.mustNotChange ?? [],
-          impactedFiles: files.map((f) => ({ filePath: f.filePath, changeType: f.changeType, note: f.note })),
+          impactedFiles: files,
           deltaMarkdown: cr.deltaPrdMarkdown,
         })
       );

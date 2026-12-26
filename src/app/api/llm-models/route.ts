@@ -20,23 +20,24 @@ interface CacheEntry {
   others: string[]; // sisanya (provider gratis/eksperimental di gateway yang sama)
   ts: number;
 }
-const cache: CacheEntry = { models: [], others: [], ts: 0 };
+const cacheByKey = new Map<string, CacheEntry>();
 const TTL = 5 * 60 * 1000;
 
 export async function GET(req: Request) {
   const now = Date.now();
-  // ?refresh=1 = paksa fetch ulang dari gateway, lewati cache
-  const refresh = new URL(req.url).searchParams.get("refresh") === "1";
-  if (!refresh && cache.models.length && now - cache.ts < TTL) {
-    return NextResponse.json({ ...cache, cached: true });
-  }
-
   const cfg = getLlmConfig();
   if (!cfg.apiKey) {
     return NextResponse.json(
       { error: "API key belum diisi — set di halaman Settings untuk memuat daftar model." },
       { status: 400 }
     );
+  }
+  const cacheKey = `${cfg.baseUrl}|${cfg.apiKey.slice(-6)}`;
+  const cached = cacheByKey.get(cacheKey);
+  // ?refresh=1 = paksa fetch ulang dari gateway, lewati cache
+  const refresh = new URL(req.url).searchParams.get("refresh") === "1";
+  if (!refresh && cached && cached.models.length + cached.others.length > 0 && now - cached.ts < TTL) {
+    return NextResponse.json({ ...cached, cached: true });
   }
 
   try {
@@ -74,9 +75,7 @@ export async function GET(req: Request) {
     }
     models.sort();
     others.sort();
-    cache.models = models;
-    cache.others = others;
-    cache.ts = now;
+    cacheByKey.set(cacheKey, { models, others, ts: now });
     return NextResponse.json({ models, others, cached: false });
   } catch (err) {
     return NextResponse.json(

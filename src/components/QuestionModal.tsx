@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X, Star, Pencil } from "lucide-react";
 
 export interface QuestionModalItem {
@@ -43,6 +43,13 @@ export default function QuestionModal({
 }) {
   const [otherDraft, setOtherDraft] = useState<Record<number, string>>({});
   const [otherActive, setOtherActive] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    if (!open) {
+      setOtherDraft({});
+      setOtherActive({});
+    }
+  }, [open]);
 
   if (!open) return null;
 

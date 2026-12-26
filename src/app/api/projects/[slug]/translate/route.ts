@@ -31,6 +31,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+    signal: req.signal,
     body: JSON.stringify({
       model: cfg.model,
       ...reasoningField(cfg),
@@ -51,15 +52,19 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      const send = (obj: Record<string, unknown>) => {
+        if (req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        } catch {}
+      };
       try {
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens })}\n\n`)
-        );
+        send({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens });
         const initial = await pumpStream(
           upstream as Response,
-          (t) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`)),
-          (m) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "warn", message: m })}\n\n`)),
-          (t) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "thinking", text: t })}\n\n`))
+          (t) => send({ type: "content", text: t }),
+          (m) => send({ type: "warn", message: m }),
+          (t) => send({ type: "thinking", text: t })
         );
 
         const cont = await autoContinueDoc({
@@ -71,7 +76,9 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           controller,
           encoder,
           label: "Terjemahan",
+          signal: req.signal,
         });
+        if (req.signal.aborted) return;
         const content = cont.content.trim();
         if (!content) throw new Error("Model tidak menghasilkan terjemahan");
         const saved = await saveVersion({
@@ -85,15 +92,18 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           promptTokens: cont.usage?.prompt_tokens ?? null,
           completionTokens: cont.usage?.completion_tokens ?? null,
         });
-        controller.enqueue(
-          encoder.encode(
-            `data: ${JSON.stringify({ type: "done", version_no: saved.versionNo, language: target, validations: formatChecks(saved.checks) })}\n\n`
-          )
-        );
+        db.update(projects)
+          .set({ outputLanguage: target, updatedAt: Date.now() })
+          .where(eq(projects.id, project.id))
+          .run();
+        send({ type: "done", version_no: saved.versionNo, language: target, validations: formatChecks(saved.checks) });
       } catch (err) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message: err instanceof Error ? err.message : String(err) })}\n\n`));
+        if (!req.signal.aborted) {
+          send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+        }
+      } finally {
+        try { controller.close(); } catch {}
       }
-      controller.close();
     },
   });
 

@@ -6,7 +6,7 @@ import { getLlmConfig, llmComplete, latestVersion } from "@/lib/generator";
 import { preflightPrompt, parsePreflightResult } from "@/lib/preflight";
 import { designMdAllowed, normalizeKind } from "@/lib/prompts";
 
-export async function POST(_req: NextRequest, { params }: { params: { slug: string } }) {
+export async function POST(req: NextRequest, { params }: { params: { slug: string } }) {
   const proj = db.select().from(projects).where(eq(projects.slug, params.slug)).get();
   if (!proj) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
 
@@ -21,9 +21,30 @@ export async function POST(_req: NextRequest, { params }: { params: { slug: stri
   }
 
   try {
-    const designMd = designMdAllowed(normalizeKind(proj.meta?.kind)) ? proj.designMd : null;
-    const { system, user } = preflightPrompt(proj.outputLanguage, latest.contentMd, designMd);
-    const raw = await llmComplete(cfg, system, user, 4096);
+    const kind = normalizeKind(proj.meta?.kind);
+    const designMd = designMdAllowed(kind) ? proj.designMd : null;
+    const srcProj = proj.sourceProjectId
+      ? db.select({ meta: projects.meta, repoContextMd: projects.repoContextMd, mustNotChangeJson: projects.mustNotChangeJson })
+          .from(projects)
+          .where(eq(projects.id, proj.sourceProjectId))
+          .get()
+      : null;
+    const mustNotChange = Array.from(
+      new Set([...(proj.mustNotChangeJson ?? []), ...(srcProj?.mustNotChangeJson ?? [])])
+    ).filter(Boolean);
+    const contractNote = proj.meta?.contractNote?.trim() || srcProj?.meta?.contractNote?.trim() || "";
+    const snap = proj.meta?.snapshotSummary?.trim() || srcProj?.meta?.snapshotSummary?.trim() || "";
+    const repo = proj.repoContextMd?.trim() || srcProj?.repoContextMd?.trim() || "";
+    const repoContext = [snap, repo].filter(Boolean).join("\n\n");
+
+    const { system, user } = preflightPrompt(proj.outputLanguage, latest.contentMd, {
+      kind,
+      designMd,
+      mustNotChange,
+      contractNote,
+      repoContext,
+    });
+    const raw = await llmComplete(cfg, system, user, 4096, req.signal);
     const result = parsePreflightResult(raw, cfg.model);
 
     db.update(projects)

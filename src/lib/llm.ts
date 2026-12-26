@@ -54,7 +54,15 @@ export function reasoningField(cfg: LlmConfig): Record<string, string> {
 }
 
 /** Satu panggilan non-streaming (dipakai klarifikasi & test koneksi). */
-export async function llmComplete(cfg: LlmConfig, system: string, user: string, maxTokens: number): Promise<string> {
+export async function llmComplete(
+  cfg: LlmConfig,
+  system: string,
+  user: string,
+  maxTokens: number,
+  signal?: AbortSignal
+): Promise<string> {
+  const reqSignal = (ms: number) =>
+    signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
   const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
@@ -62,7 +70,7 @@ export async function llmComplete(cfg: LlmConfig, system: string, user: string, 
       { role: "system", content: system },
       { role: "user", content: user },
     ] }),
-    signal: AbortSignal.timeout(120000),
+    signal: reqSignal(120000),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -71,7 +79,7 @@ export async function llmComplete(cfg: LlmConfig, system: string, user: string, 
   const data = await res.json();
   const choice = data.choices?.[0];
   // Model reasoning bisa habis di thinking sebelum menulis JSON — kalau terpotong (finish_reason=length), ulangi sekali
-  if (choice?.finish_reason === "length") {
+  if (choice?.finish_reason === "length" && !signal?.aborted) {
     const retry = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
@@ -79,7 +87,7 @@ export async function llmComplete(cfg: LlmConfig, system: string, user: string, 
         { role: "system", content: system },
         { role: "user", content: user },
       ] }),
-      signal: AbortSignal.timeout(180000),
+      signal: reqSignal(180000),
     });
     if (retry.ok) {
       const rdata = await retry.json();

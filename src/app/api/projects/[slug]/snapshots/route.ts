@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { projects, projectSnapshots } from "@/lib/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { uuid } from "@/lib/crypto";
 import { getLlmConfig, llmComplete } from "@/lib/llm";
 import {
@@ -23,22 +23,14 @@ export async function GET(_req: NextRequest, { params }: { params: { slug: strin
       id: projectSnapshots.id,
       snapshot_type: projectSnapshots.snapshotType,
       file_name: projectSnapshots.fileName,
-      chars: projectSnapshots.rawContent,
+      char_count: sql<number>`length(${projectSnapshots.rawContent})`,
       extracted_summary_md: projectSnapshots.extractedSummaryMd,
       created_at: projectSnapshots.createdAt,
     })
     .from(projectSnapshots)
     .where(eq(projectSnapshots.projectId, proj.id))
     .orderBy(desc(projectSnapshots.createdAt))
-    .all()
-    .map((s) => ({
-      id: s.id,
-      snapshot_type: s.snapshot_type,
-      file_name: s.file_name,
-      char_count: s.chars.length,
-      extracted_summary_md: s.extracted_summary_md,
-      created_at: s.created_at,
-    }));
+    .all();
 
   return NextResponse.json({
     items,
@@ -162,6 +154,29 @@ export async function DELETE(req: NextRequest, { params }: { params: { slug: str
   if (!proj) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
   const id = req.nextUrl.searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Parameter id wajib" }, { status: 400 });
-  db.delete(projectSnapshots).where(eq(projectSnapshots.id, id)).run();
-  return NextResponse.json({ ok: true });
+
+  const remainingSummary = db.transaction((tx) => {
+    const del = tx
+      .delete(projectSnapshots)
+      .where(and(eq(projectSnapshots.id, id), eq(projectSnapshots.projectId, proj.id)))
+      .run();
+    if (del.changes === 0) return null;
+    const remaining = tx
+      .select()
+      .from(projectSnapshots)
+      .where(eq(projectSnapshots.projectId, proj.id))
+      .orderBy(desc(projectSnapshots.createdAt))
+      .all();
+    const summary = remaining.length ? summarizeSnapshotDeterministic(remaining) : "";
+    tx.update(projects)
+      .set({ meta: { ...(proj.meta ?? {}), snapshotSummary: summary }, updatedAt: Date.now() })
+      .where(eq(projects.id, proj.id))
+      .run();
+    return summary;
+  });
+
+  if (remainingSummary === null) {
+    return NextResponse.json({ error: "Snapshot tidak ditemukan" }, { status: 404 });
+  }
+  return NextResponse.json({ ok: true, baseline_summary: remainingSummary });
 }

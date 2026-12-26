@@ -46,11 +46,23 @@ export default function DeltaView({
   merging: boolean;
 }) {
   const [view, setView] = useState<"preview" | "raw" | "think">("preview");
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const wasStreaming = useRef(false);
   const contentSwitched = useRef(false);
   const thinkRef = useRef<HTMLPreElement>(null);
-  const content = streaming ? streamBuffer : cr.delta_prd_markdown;
+  const rawContent = streaming ? streamBuffer : cr.delta_prd_markdown;
+  // Sembunyikan blok metadata mentah ```delta-meta saat streaming preview agar tampilan tetap bersih
+  const content =
+    streaming && view === "preview"
+      ? rawContent.replace(/```delta-meta[\s\S]*$/i, "").trimEnd()
+      : rawContent;
   const unresolvedCount = cr.open_questions.filter((q) => !q.is_resolved).length;
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const q of cr.open_questions) next[q.id] = q.answer ?? "";
+    setAnswerDrafts(next);
+  }, [cr.id, cr.open_questions]);
 
   // Saat generate dimulai: tampilkan tab Thinking (proses menalar model live).
   // Begitu token konten pertama masuk: pindah ke Preview bila user masih di Thinking.
@@ -153,21 +165,49 @@ export default function DeltaView({
           <p className="font-mono text-[10.5px] uppercase tracking-wider" style={{ color: unresolvedCount > 0 ? "var(--warn-ink)" : "var(--safe-ink)" }}>
             Pertanyaan Terbuka Delta ({unresolvedCount} belum selesai)
           </p>
-          <div className="space-y-1.5">
-            {cr.open_questions.map((q) => (
-              <div key={q.id} className="flex items-start gap-2 text-[12.5px]">
-                <button
-                  type="button"
-                  onClick={() => onResolveQuestion(q.id, q.answer, !q.is_resolved)}
-                  className="mt-0.5 shrink-0"
-                  style={{ color: q.is_resolved ? "var(--safe-ink)" : "var(--ink-muted)" }}
-                  aria-label="Tandai selesai"
-                >
-                  <CheckCircle2 className="w-4 h-4" strokeWidth={q.is_resolved ? 2 : 1.5} />
-                </button>
-                <span className={q.is_resolved ? "line-through opacity-60" : ""}>{q.question}</span>
-              </div>
-            ))}
+          <div className="space-y-2">
+            {cr.open_questions.map((q) => {
+              const draft = answerDrafts[q.id] ?? "";
+              const dirty = draft.trim() !== (q.answer ?? "").trim();
+              return (
+                <div key={q.id} className="space-y-1">
+                  <div className="flex items-start gap-2 text-[12.5px]">
+                    <button
+                      type="button"
+                      onClick={() => onResolveQuestion(q.id, draft, !q.is_resolved)}
+                      className="mt-0.5 shrink-0"
+                      style={{ color: q.is_resolved ? "var(--safe-ink)" : "var(--ink-muted)" }}
+                      aria-label="Tandai selesai"
+                    >
+                      <CheckCircle2 className="w-4 h-4" strokeWidth={q.is_resolved ? 2 : 1.5} />
+                    </button>
+                    <span className={q.is_resolved ? "line-through opacity-60" : ""}>{q.question}</span>
+                  </div>
+                  <div className="pl-6 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={draft}
+                      onChange={(e) => setAnswerDrafts((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && draft.trim()) {
+                          onResolveQuestion(q.id, draft.trim(), true);
+                        }
+                      }}
+                      placeholder="Tulis jawaban untuk diterapkan saat generate ulang…"
+                      className="sc-input !py-1 !px-2 text-[12px] flex-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={!dirty && q.is_resolved}
+                      onClick={() => onResolveQuestion(q.id, draft.trim(), draft.trim().length > 0 || q.is_resolved)}
+                      className="sc-btn !py-1 !px-2.5 text-[11.5px] shrink-0"
+                    >
+                      Simpan
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { projects, prdVersions } from "@/lib/db/schema";
 import { uuid } from "@/lib/crypto";
-import { eq, like, or, desc, and } from "drizzle-orm";
+import { eq, like, or, desc, and, inArray, sql } from "drizzle-orm";
+import { saveVersion } from "@/lib/generator";
 
 const slugify = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 48) || "proyek";
@@ -10,7 +11,7 @@ const slugify = (s: string) =>
 function uniqueSlug(base: string): string {
   let slug = base;
   let i = 2;
-  while (db.select().from(projects).where(eq(projects.slug, slug)).all().length) {
+  while (db.select({ id: projects.id }).from(projects).where(eq(projects.slug, slug)).get()) {
     slug = `${base}-${i++}`;
   }
   return slug;
@@ -30,26 +31,42 @@ export async function GET(req: NextRequest) {
     .orderBy(desc(projects.updatedAt))
     .all();
 
-  // Info PRD terakhir per proyek (untuk pemilih sumber Clone & indikator hasil generate)
-  const allVersions = db
-    .select({
-      projectId: prdVersions.projectId,
-      versionNo: prdVersions.versionNo,
-      language: prdVersions.language,
-      trigger: prdVersions.trigger,
-    })
-    .from(prdVersions)
-    .orderBy(prdVersions.versionNo)
-    .all();
+  // Info PRD terakhir per proyek via SQL aggregation (tanpa load seluruh rows prd_versions)
+  const ids = rows.map((r) => r.id);
   const prdInfo = new Map<string, { versionNo: number; language: string; trigger: string; count: number }>();
-  for (const v of allVersions) {
-    const prev = prdInfo.get(v.projectId);
-    prdInfo.set(v.projectId, {
-      versionNo: v.versionNo,
-      language: v.language,
-      trigger: v.trigger,
-      count: (prev?.count ?? 0) + 1,
-    });
+  if (ids.length) {
+    const agg = db
+      .select({
+        projectId: prdVersions.projectId,
+        maxVer: sql<number>`max(${prdVersions.versionNo})`,
+        cnt: sql<number>`count(*)`,
+      })
+      .from(prdVersions)
+      .where(inArray(prdVersions.projectId, ids))
+      .groupBy(prdVersions.projectId)
+      .all();
+    const latestPairs = new Map(agg.map((a) => [a.projectId, a]));
+    const latestRows = db
+      .select({
+        projectId: prdVersions.projectId,
+        versionNo: prdVersions.versionNo,
+        language: prdVersions.language,
+        trigger: prdVersions.trigger,
+      })
+      .from(prdVersions)
+      .where(inArray(prdVersions.projectId, ids))
+      .all();
+    for (const v of latestRows) {
+      const a = latestPairs.get(v.projectId);
+      if (a && v.versionNo === Number(a.maxVer)) {
+        prdInfo.set(v.projectId, {
+          versionNo: v.versionNo,
+          language: v.language,
+          trigger: v.trigger,
+          count: Number(a.cnt),
+        });
+      }
+    }
   }
 
   return NextResponse.json({
@@ -119,9 +136,9 @@ export async function POST(req: NextRequest) {
     })
     .run();
   const row = db.select().from(projects).where(eq(projects.id, id)).get();
+  let statusOut = row?.status;
   // import PRD markdown: simpan langsung sebagai versi pertama (proyek sumber, tanpa generate)
   if (prdMd.trim()) {
-    const { saveVersion } = await import("@/lib/generator");
     await saveVersion({
       projectId: id,
       contentMd: prdMd,
@@ -130,6 +147,7 @@ export async function POST(req: NextRequest) {
       model: null,
     });
     db.update(projects).set({ status: "draft", updatedAt: Date.now() }).where(eq(projects.id, id)).run();
+    statusOut = "draft";
   }
-  return NextResponse.json({ id, slug, name: row?.name, status: row?.status }, { status: 201 });
+  return NextResponse.json({ id, slug, name: row?.name, status: statusOut }, { status: 201 });
 }

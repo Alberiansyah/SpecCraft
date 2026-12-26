@@ -25,14 +25,38 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
     .where(and(eq(changeRequests.id, params.crId), eq(changeRequests.projectId, proj.id)))
     .get();
   if (!cr) return new Response(JSON.stringify({ error: "Change Request tidak ditemukan" }), { status: 404 });
+  if (cr.status === "merged_to_baseline") {
+    return new Response(
+      JSON.stringify({ error: `${cr.crCode} sudah digabung ke Master PRD dan terkunci.` }),
+      { status: 409 }
+    );
+  }
 
   const cfg = getLlmConfig();
   if (!cfg.apiKey) {
     return new Response(JSON.stringify({ error: "API Key LLM belum dikonfigurasi di Pengaturan" }), { status: 400 });
   }
 
+  const srcProj = proj.sourceProjectId
+    ? db.select().from(projects).where(eq(projects.id, proj.sourceProjectId)).get()
+    : null;
   const latest = await latestVersion(proj.id);
-  const pinnedMnc = Array.from(new Set([...(proj.mustNotChangeJson ?? []), ...(cr.mustNotChange ?? [])]));
+  const pinnedMnc = Array.from(
+    new Set([
+      ...(proj.mustNotChangeJson ?? []),
+      ...(srcProj?.mustNotChangeJson ?? []),
+      ...(cr.mustNotChange ?? []),
+    ])
+  ).filter(Boolean);
+
+  const existingQs = db
+    .select()
+    .from(changeOpenQuestions)
+    .where(eq(changeOpenQuestions.changeRequestId, cr.id))
+    .all();
+  const answeredQs = existingQs
+    .filter((q) => (q.answer?.trim() ?? "").length > 0)
+    .map((q) => ({ question: q.question, answer: q.answer!.trim() }));
 
   const { system, user } = deltaPrdPrompt({
     lang: proj.outputLanguage,
@@ -41,17 +65,22 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
     title: cr.title,
     requestPrompt: cr.requestPrompt,
     baselinePrd: latest?.contentMd ?? "",
-    snapshotSummary: proj.meta?.snapshotSummary ?? "",
-    repoContext: proj.repoContextMd ?? "",
-    contractNote: proj.meta?.contractNote ?? "",
+    snapshotSummary: proj.meta?.snapshotSummary?.trim() || srcProj?.meta?.snapshotSummary?.trim() || "",
+    repoContext: proj.repoContextMd?.trim() || srcProj?.repoContextMd?.trim() || "",
+    contractNote: proj.meta?.contractNote?.trim() || srcProj?.meta?.contractNote?.trim() || "",
     pinnedMustNotChange: pinnedMnc,
+    answeredQuestions: answeredQs,
   });
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (obj: Record<string, unknown>) =>
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      const send = (obj: Record<string, unknown>) => {
+        if (req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        } catch {}
+      };
 
       send({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens });
 
@@ -75,7 +104,6 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
         if (!upstream.ok || !upstream.body) {
           const t = await upstream.text().catch(() => "");
           send({ type: "error", message: `LLM ${upstream.status}: ${t.slice(0, 200)}` });
-          controller.close();
           return;
         }
 
@@ -85,14 +113,19 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
           (msg) => send({ type: "warn", message: msg }),
           (text) => send({ type: "thinking", text })
         );
+        if (req.signal.aborted) return;
 
         const parsed = parseDeltaOutput(res.content, `${cr.title}\n${cr.requestPrompt}`);
         if (!parsed.markdown.trim()) {
           send({ type: "error", message: "Model tidak menghasilkan konten Delta PRD (kosong / hanya reasoning). Coba ulangi generate." });
-          controller.close();
           return;
         }
         const mergedMnc = Array.from(new Set([...pinnedMnc, ...parsed.meta.mustNotChange]));
+        const resolvedSet = new Set(
+          existingQs
+            .filter((q) => q.isResolved === 1 || (q.answer?.trim() ?? "").length > 0)
+            .map((q) => q.question.trim().toLowerCase())
+        );
 
         db.transaction((tx) => {
           tx.update(changeRequests)
@@ -117,8 +150,12 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
               .run();
           }
 
-          tx.delete(changeOpenQuestions).where(eq(changeOpenQuestions.changeRequestId, cr.id)).run();
+          // Pertahankan pertanyaan yang sudah dijawab / resolved; ganti hanya yang belum selesai
+          tx.delete(changeOpenQuestions)
+            .where(and(eq(changeOpenQuestions.changeRequestId, cr.id), eq(changeOpenQuestions.isResolved, 0)))
+            .run();
           for (const q of parsed.meta.openQuestions) {
+            if (resolvedSet.has(q.trim().toLowerCase())) continue;
             tx.insert(changeOpenQuestions)
               .values({ id: uuid(), changeRequestId: cr.id, question: q, ownerName: "", answer: "", isResolved: 0 })
               .run();
@@ -134,9 +171,11 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
           open_questions_count: parsed.meta.openQuestions.length,
         });
       } catch (e) {
-        send({ type: "error", message: e instanceof Error ? e.message : "Gagal memproses Delta PRD" });
+        if (!req.signal.aborted) {
+          send({ type: "error", message: e instanceof Error ? e.message : "Gagal memproses Delta PRD" });
+        }
       } finally {
-        controller.close();
+        try { controller.close(); } catch {}
       }
     },
   });

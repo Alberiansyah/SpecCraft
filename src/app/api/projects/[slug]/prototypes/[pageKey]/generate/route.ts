@@ -95,6 +95,7 @@ Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".
   const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+    signal: req.signal,
     body: JSON.stringify({ model: cfg.model, ...reasoningField(cfg), stream: true, max_tokens: maxTokens, messages: [
       { role: "system", content: system },
       { role: "user", content: user },
@@ -108,8 +109,12 @@ Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".
 
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (obj: Record<string, unknown>) =>
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      const send = (obj: Record<string, unknown>) => {
+        if (req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        } catch {}
+      };
       try {
         send({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: maxTokens });
         const res = await pumpStream(
@@ -126,7 +131,12 @@ Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".
         // Auto-continue khusus HTML: output dimulai seperti HTML tetapi terpotong sebelum </html>
         const startedHtml = /<(!doctype|html)\b/i.test(content);
         let continuations = 0;
-        while (startedHtml && !isValidPrototypeHtml(stripPrototypeHtmlOutput(content)) && continuations < 2) {
+        while (
+          startedHtml &&
+          !isValidPrototypeHtml(stripPrototypeHtmlOutput(content)) &&
+          continuations < 2 &&
+          !req.signal.aborted
+        ) {
           continuations++;
           const cutReason = finish === "length" ? "output terpotong (max_tokens)" : "stream upstream terputus tanpa tanda selesai";
           send({ type: "warn", message: `HTML belum lengkap (${cutReason}) — meminta lanjutan #${continuations}…` });
@@ -135,6 +145,7 @@ Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".
           const contRes = await fetch(`${cfg.baseUrl}/chat/completions`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+            signal: req.signal,
             body: JSON.stringify({
               model: cfg.model,
               ...reasoningField(cfg),
@@ -153,10 +164,10 @@ Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".
               ],
             }),
           }).catch((e) => e);
+          if (req.signal.aborted) return;
           if (contRes instanceof Error || !contRes.ok) {
             const msg = contRes instanceof Error ? contRes.message : `LLM ${contRes.status}`;
             send({ type: "error", message: `Lanjutan #${continuations} gagal: ${msg}. HTML sejauh ini tidak tersimpan.` });
-            controller.close();
             return;
           }
           const cont = await pumpStream(
@@ -167,12 +178,13 @@ Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".
           );
           usage = mergeUsage(usage, cont.usage);
           finish = cont.finish;
+          if (!cont.content.trim()) break;
           content += cont.content.replace(/^\s+/, "");
         }
 
+        if (req.signal.aborted) return;
         if (!content.trim()) {
           send({ type: "error", message: "Model tidak menghasilkan HTML apa pun (hanya reasoning / kosong). Jalankan ulang generate." });
-          controller.close();
           return;
         }
 
@@ -209,9 +221,12 @@ Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".
           });
         }
       } catch (err) {
-        send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+        if (!req.signal.aborted) {
+          send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+        }
+      } finally {
+        try { controller.close(); } catch {}
       }
-      controller.close();
     },
   });
 

@@ -20,6 +20,7 @@ export default function ExportDeskPage() {
   const [protoCount, setProtoCount] = useState(0);
   const [mncCount, setMncCount] = useState(0);
   const [prompts, setPrompts] = useState<{ compact: string; full: string }>({ compact: "", full: "" });
+  const [loadingFull, setLoadingFull] = useState(false);
   const [promptMode, setPromptMode] = useState<PromptMode>("compact");
   const [copied, setCopied] = useState(false);
 
@@ -46,13 +47,27 @@ export default function ExportDeskPage() {
       })
       .catch(() => {});
 
-    Promise.all([
-      fetch(`/api/projects/${slug}/agent-prompt?mode=raw`).then((r) => (r.ok ? r.text() : "")),
-      fetch(`/api/projects/${slug}/agent-prompt?mode=raw&embed=1`).then((r) => (r.ok ? r.text() : "")),
-    ])
-      .then(([compact, full]) => setPrompts({ compact, full }))
+    fetch(`/api/projects/${slug}/agent-prompt?mode=raw`)
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((compact) => setPrompts({ compact, full: "" }))
       .catch(() => {});
   }, [slug]);
+
+  async function switchPromptMode(mode: PromptMode) {
+    setPromptMode(mode);
+    if (mode === "full" && !prompts.full && !loadingFull) {
+      setLoadingFull(true);
+      try {
+        const res = await fetch(`/api/projects/${slug}/agent-prompt?mode=raw&embed=1`);
+        if (res.ok) {
+          const full = await res.text();
+          setPrompts((prev) => ({ ...prev, full }));
+        }
+      } finally {
+        setLoadingFull(false);
+      }
+    }
+  }
 
   const activePrompt = promptMode === "compact" ? prompts.compact : prompts.full;
 
@@ -184,10 +199,10 @@ export default function ExportDeskPage() {
               </div>
               <div className="flex items-center gap-2">
                 <div className="sc-seg" role="group" aria-label="Mode prompt">
-                  <button type="button" className={promptMode === "compact" ? "on" : ""} onClick={() => setPromptMode("compact")}>
+                  <button type="button" className={promptMode === "compact" ? "on" : ""} onClick={() => switchPromptMode("compact")}>
                     Ringkas
                   </button>
-                  <button type="button" className={promptMode === "full" ? "on" : ""} onClick={() => setPromptMode("full")}>
+                  <button type="button" className={promptMode === "full" ? "on" : ""} onClick={() => switchPromptMode("full")}>
                     Lengkap
                   </button>
                 </div>
@@ -205,7 +220,9 @@ export default function ExportDeskPage() {
               className="p-5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words overflow-auto"
               style={{ maxHeight: "64vh", color: "var(--ink-primary)", background: "var(--code-bg)" }}
             >
-              {activePrompt || "Generate PRD terlebih dahulu untuk menyusun Agent Prompt otomatis."}
+              {loadingFull && promptMode === "full"
+                ? "Memuat prompt lengkap…"
+                : activePrompt || "Generate PRD terlebih dahulu untuk menyusun Agent Prompt otomatis."}
             </pre>
           </div>
         </div>

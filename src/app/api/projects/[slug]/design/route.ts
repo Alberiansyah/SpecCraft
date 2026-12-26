@@ -86,6 +86,7 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
   const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+    signal: req.signal,
     body: JSON.stringify({
       model: cfg.model,
       ...reasoningField(cfg),
@@ -110,8 +111,12 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
 
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (obj: Record<string, unknown>) =>
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      const send = (obj: Record<string, unknown>) => {
+        if (req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        } catch {}
+      };
       try {
         send({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: maxTokens });
         const res = await pumpStream(
@@ -130,7 +135,8 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
           !designDocComplete(content) &&
           content.trim().length >= 200 &&
           continuations < 2 &&
-          finish === "length"
+          finish === "length" &&
+          !req.signal.aborted
         ) {
           continuations++;
           send({
@@ -141,6 +147,7 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
           const contRes = await fetch(`${cfg.baseUrl}/chat/completions`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+            signal: req.signal,
             body: JSON.stringify({
               model: cfg.model,
               ...reasoningField(cfg),
@@ -160,6 +167,7 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
             }),
           }).catch((e) => (e instanceof Error ? e : new Error(String(e))));
 
+          if (req.signal.aborted) return;
           if (contRes instanceof Error || !contRes.ok) {
             const msg = contRes instanceof Error ? contRes.message : `LLM ${contRes.status}`;
             send({ type: "error", message: `Lanjutan #${continuations} gagal: ${msg}. DESIGN.md belum tersimpan — coba lagi.` });
@@ -173,9 +181,11 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
           );
           usage = mergeUsage(usage, cont.usage);
           finish = cont.finish;
+          if (!cont.content.trim()) break;
           content += cont.content.replace(/^\s*\n+/, "");
         }
 
+        if (req.signal.aborted) return;
         const md = stripWrappingFence(content);
         if (!md || md.length < 200) {
           send({
@@ -209,9 +219,11 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
           usage,
         });
       } catch (err) {
-        send({ type: "error", message: err instanceof Error ? err.message : "Gagal menyusun DESIGN.md" });
+        if (!req.signal.aborted) {
+          send({ type: "error", message: err instanceof Error ? err.message : "Gagal menyusun DESIGN.md" });
+        }
       } finally {
-        controller.close();
+        try { controller.close(); } catch {}
       }
     },
   });

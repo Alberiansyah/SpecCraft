@@ -52,7 +52,21 @@ export async function PATCH(req: NextRequest, { params }: { params: { slug: stri
   }
   if (typeof body.risk_level === "string" && ALLOWED_RISK.has(body.risk_level)) patch.riskLevel = body.risk_level;
   if (typeof body.risk_reason === "string") patch.riskReason = body.risk_reason;
-  if (typeof body.status === "string" && ALLOWED_STATUS.has(body.status)) patch.status = body.status;
+  if (typeof body.status === "string" && ALLOWED_STATUS.has(body.status)) {
+    if (cr.status === "merged_to_baseline" && body.status !== "merged_to_baseline") {
+      return NextResponse.json(
+        { error: `${cr.crCode} sudah digabung ke Master PRD dan statusnya tidak bisa diubah manual.` },
+        { status: 409 }
+      );
+    }
+    if (body.status === "merged_to_baseline" && cr.status !== "merged_to_baseline") {
+      return NextResponse.json(
+        { error: "Gunakan endpoint /merge untuk menandai Change Request sebagai merged_to_baseline." },
+        { status: 400 }
+      );
+    }
+    patch.status = body.status;
+  }
 
   db.update(changeRequests).set(patch).where(eq(changeRequests.id, cr.id)).run();
 

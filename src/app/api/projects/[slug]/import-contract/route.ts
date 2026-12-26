@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
-import { resolveRepoPath } from "@/lib/recon";
+import { isSensitiveFile, resolveRepoPath } from "@/lib/recon";
 import { eq } from "drizzle-orm";
 
 /**
@@ -62,23 +62,37 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   }
   if (!stat.isDirectory()) return NextResponse.json({ error: "repo_path harus direktori repo" }, { status: 400 });
 
+  const realRoot = await fs.realpath(repoPath);
+  const rootWithSep = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+  const insideRoot = (target: string) =>
+    process.platform === "win32"
+      ? target.toLowerCase().startsWith(rootWithSep.toLowerCase())
+      : target.startsWith(rootWithSep);
+
   const picked: { file: string; content: string }[] = [];
   let total = 0;
-  const push = (file: string, abs: string) => {
-    if (picked.some((p) => p.file === file)) return;
-    return fs.readFile(abs, "utf8").then((c) => {
+  const push = async (file: string, abs: string) => {
+    if (picked.some((p) => p.file === file) || isSensitiveFile(file)) return;
+    try {
+      const realFile = await fs.realpath(abs);
+      if (!insideRoot(realFile)) return;
+      const rel = path.relative(realRoot, realFile);
+      if (isSensitiveFile(rel)) return;
+      const st = await fs.stat(realFile);
+      if (!st.isFile() || st.size > MAX_FILE) return;
       if (total >= MAX_TOTAL) return;
+      const c = await fs.readFile(realFile, "utf8");
       const content = c.length > MAX_TOTAL - total ? c.slice(0, MAX_TOTAL - total) + "\n\n… (terpotong)" : c;
       total += content.length;
       picked.push({ file, content });
-    }).catch(() => {});
+    } catch {}
   };
 
   // 1. file kontrak utama di root
-  for (const f of KEY_FILES) await push(f, path.join(repoPath, f));
+  for (const f of KEY_FILES) await push(f, path.join(realRoot, f));
   // 2. docs/*.md yang namanya cocok kata kunci kontrak
   try {
-    const docsDir = path.join(repoPath, "docs");
+    const docsDir = path.join(realRoot, "docs");
     const entries = (await fs.readdir(docsDir)).filter((e) => e.endsWith(".md") && DOC_KEYWORDS.some((k) => k.test(e)));
     entries.sort();
     for (const e of entries) await push(`docs/${e}`, path.join(docsDir, e));

@@ -25,33 +25,42 @@ export async function pumpStream(
   let content = "";
   let usage: StreamUsage | null = null;
   let finish: string | null = null;
+  const handleLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === "[DONE]") return;
+    try {
+      const json = JSON.parse(payload);
+      if (json.usage) usage = json.usage;
+      const delta = json.choices?.[0]?.delta;
+      // Provider OpenAI-compatible berbeda penamaan field reasoning: sebagian
+      // memakai reasoning_content (DeepSeek/GLM), sebagian reasoning/thinking.
+      // Semua diteruskan ke tab Thinking supaya user bisa memantau model bekerja.
+      const think = delta?.reasoning_content || delta?.reasoning || delta?.thinking;
+      if (typeof think === "string" && think) onThinking?.(think);
+      if (delta?.content) {
+        content += delta.content;
+        onDelta(delta.content);
+      }
+      const f = json.choices?.[0]?.finish_reason;
+      if (f) finish = f;
+      if (f && f !== "stop") onWarn?.(`finish_reason: ${f}`);
+    } catch {}
+  };
+
   for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
-    buf += dec.decode(chunk, { stream: true });
+    buf += dec.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
     let i;
     while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i).trim();
+      const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (payload === "[DONE]") continue;
-      try {
-        const json = JSON.parse(payload);
-        if (json.usage) usage = json.usage;
-        const delta = json.choices?.[0]?.delta;
-        // Provider OpenAI-compatible berbeda penamaan field reasoning: sebagian
-        // memakai reasoning_content (DeepSeek/GLM), sebagian reasoning/thinking.
-        // Semua diteruskan ke tab Thinking supaya user bisa memantau model bekerja.
-        const think = delta?.reasoning_content || delta?.reasoning || delta?.thinking;
-        if (typeof think === "string" && think) onThinking?.(think);
-        if (delta?.content) {
-          content += delta.content;
-          onDelta(delta.content);
-        }
-        const f = json.choices?.[0]?.finish_reason;
-        if (f) finish = f;
-        if (f && f !== "stop") onWarn?.(`finish_reason: ${f}`);
-      } catch {}
+      handleLine(line);
     }
+  }
+  buf += dec.decode().replace(/\r\n/g, "\n");
+  if (buf.trim()) {
+    for (const line of buf.split(/\r?\n/)) handleLine(line);
   }
   return { content, usage, finish };
 }
@@ -59,10 +68,12 @@ export async function pumpStream(
 /** Apakah dokumen PRD utuh sesuai jumlah section kind-nya (15 new, 11 feature, 9 change)? */
 export function docComplete(md: string, kind: PrdKind): boolean {
   const target = sectionCountFor(kind);
-  const heads = Array.from(md.matchAll(/^##\s+(\d+)\./gm)).map((m) => Number(m[1]));
-  if (heads.length < target) return false;
-  const sorted = Array.from(new Set(heads)).sort((a, b) => a - b);
-  return sorted.length >= target && sorted[0] === 1 && sorted[target - 1] === target;
+  const stripped = md.replace(/```[\s\S]*?```/g, "");
+  const nums = new Set(Array.from(stripped.matchAll(/^##\s+(\d+)\./gm)).map((m) => Number(m[1])));
+  for (let i = 1; i <= target; i++) {
+    if (!nums.has(i)) return false;
+  }
+  return true;
 }
 
 /** Normalisasi format hasil validasi agar seragam antara REST GET, PUT, dan SSE done. */
@@ -97,8 +108,9 @@ export async function autoContinueDoc(opts: {
   controller: ReadableStreamDefaultController<Uint8Array>;
   encoder: TextEncoder;
   label?: string;
+  signal?: AbortSignal;
 }): Promise<{ content: string; usage: StreamUsage | null; cfg: LlmConfig }> {
-  const { kind, system, userPrompt, controller, encoder } = opts;
+  const { kind, system, userPrompt, controller, encoder, signal } = opts;
   const targetCount = sectionCountFor(kind);
   const label = opts.label ?? "Dokumen";
   let cfg = opts.initialCfg;
@@ -106,11 +118,20 @@ export async function autoContinueDoc(opts: {
   let totalUsage = opts.initial.usage;
   let lastFinish = opts.initial.finish;
 
-  const send = (obj: Record<string, unknown>) =>
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+  const send = (obj: Record<string, unknown>) => {
+    if (signal?.aborted) return;
+    try {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+    } catch {}
+  };
 
   let continuations = 0;
-  while (!docComplete(content, kind) && continuations < 3 && content.trim().length > 0) {
+  while (
+    (!docComplete(content, kind) || lastFinish === "length") &&
+    continuations < 3 &&
+    content.trim().length > 0 &&
+    !signal?.aborted
+  ) {
     continuations++;
     const cutReason = lastFinish === "length" ? "output dipotong (max_tokens)" : "koneksi upstream terputus tanpa tanda selesai";
     send({ type: "warn", message: `${label} belum utuh (${cutReason}) — meminta lanjutan #${continuations}…` });
@@ -125,13 +146,16 @@ export async function autoContinueDoc(opts: {
     let contRes: Response | null = null;
     let contErr = "";
     for (let attempt = 1; attempt <= 2; attempt++) {
+      if (signal?.aborted) break;
       if (attempt > 1) {
         send({ type: "warn", message: `Permintaan lanjutan gagal (${contErr}) — mencoba ulang (percobaan 2/2)…` });
         await new Promise((r) => setTimeout(r, 1500));
+        if (signal?.aborted) break;
       }
       const attemptRes = await fetch(`${cfgNow.baseUrl}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfgNow.apiKey}` },
+        signal,
         body: JSON.stringify({
           model: cfgNow.model,
           ...reasoningField(cfgNow),
@@ -163,6 +187,7 @@ export async function autoContinueDoc(opts: {
       break;
     }
 
+    if (signal?.aborted) break;
     if (!contRes) {
       send({
         type: "error",
@@ -178,12 +203,19 @@ export async function autoContinueDoc(opts: {
       (t) => send({ type: "thinking", text: t })
     );
     lastFinish = res.finish;
+    if (!res.content.trim()) break;
     const add = res.content.replace(/^\s*\n+/, "");
-    content = content.replace(/\s+$/, "") + "\n\n" + add;
+    const endsWithNewline = /\n\s*$/.test(content);
+    const startsBlock = /^(?:#{1,6}\s|[-*+]\s|\d+\.\s|\||```)/.test(add);
+    if (!endsWithNewline && !startsBlock) {
+      content = content + add;
+    } else {
+      content = content.replace(/\s+$/, "") + "\n\n" + add;
+    }
     totalUsage = mergeUsage(totalUsage, res.usage);
   }
 
-  if (!docComplete(content, kind)) {
+  if (!signal?.aborted && !docComplete(content, kind)) {
     send({
       type: "error",
       message: `${label} masih belum utuh setelah ${continuations} lanjutan — tersimpan sebagai draft. Jalankan ulang atau pakai 'Regen Section' untuk bagian yang hilang.`,

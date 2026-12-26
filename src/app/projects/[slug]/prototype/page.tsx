@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Sparkles, Plus, Trash2, Wand2 } from "lucide-react";
 import { TopNav } from "@/components/AppShell";
 import PrototypePreview from "@/components/PrototypePreview";
+import { readSseStream } from "@/lib/sse-client";
 
 interface ProtoItem {
   id: string;
@@ -35,6 +36,9 @@ export default function PrototypeStudioPage() {
   const [newTitle, setNewTitle] = useState("");
   const [newRoute, setNewRoute] = useState("");
   const [thinkText, setThinkText] = useState("");
+  const genAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => genAbortRef.current?.abort(), []);
 
   const load = useCallback(async () => {
     try {
@@ -43,11 +47,11 @@ export default function PrototypeStudioPage() {
       if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
       const list: ProtoItem[] = d.prototypes ?? d.items ?? [];
       setItems(list);
-      if (!activeKey && list.length) setActiveKey(list[0].page_key);
+      setActiveKey((prev) => prev || list[0]?.page_key || "");
     } catch {
       setError("Gagal memuat daftar prototype — periksa koneksi ke server lalu muat ulang halaman.");
     }
-  }, [slug, activeKey]);
+  }, [slug]);
 
   useEffect(() => {
     load();
@@ -98,6 +102,9 @@ export default function PrototypeStudioPage() {
   }
 
   async function generateOne(pageKey: string) {
+    genAbortRef.current?.abort();
+    const ac = new AbortController();
+    genAbortRef.current = ac;
     setGenBusy(true);
     setGenStatus("Menyambung ke model…");
     setThinkText("");
@@ -106,6 +113,7 @@ export default function PrototypeStudioPage() {
       const res = await fetch(`/api/projects/${slug}/prototypes/${encodeURIComponent(pageKey)}/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: ac.signal,
         body: JSON.stringify({ instruction: instruction.trim() || undefined, viewport_hint: viewportHint }),
       });
       if (!res.ok) {
@@ -114,49 +122,34 @@ export default function PrototypeStudioPage() {
       }
       const contentType = res.headers.get("content-type") ?? "";
       if (contentType.includes("text/event-stream") && res.body) {
-        const reader = res.body.getReader();
-        const dec = new TextDecoder();
-        let buf = "";
         let streamErr = "";
         let chars = 0;
         let thinkLen = 0;
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let idx;
-          while ((idx = buf.indexOf("\n\n")) >= 0) {
-            const chunk = buf.slice(0, idx).trim();
-            buf = buf.slice(idx + 2);
-            if (!chunk.startsWith("data:")) continue;
-            let ev: Record<string, unknown>;
-            try {
-              ev = JSON.parse(chunk.slice(5).trim()) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            if (ev.type === "thinking") {
-              const t = String(ev.text ?? "");
-              thinkLen += t.length;
-              setThinkText((prev) => prev + t);
-              setGenStatus(`Model sedang menalar tata letak & token desain… ${thinkLen.toLocaleString("id-ID")} kar`);
-            } else if (ev.type === "content") {
-              chars += String(ev.text ?? "").length;
-              setGenStatus(`Menulis HTML/CSS… ${chars.toLocaleString("id-ID")} karakter`);
-            } else if (ev.type === "warn") {
-              setGenStatus(String(ev.message ?? "Melanjutkan HTML…"));
-            } else if (ev.type === "error") {
-              streamErr = String(ev.message ?? "Generate prototype gagal");
-            }
+        await readSseStream(res, (ev) => {
+          if (ev.type === "thinking") {
+            const t = String(ev.text ?? "");
+            thinkLen += t.length;
+            setThinkText((prev) => prev + t);
+            setGenStatus(`Model sedang menalar tata letak & token desain… ${thinkLen.toLocaleString("id-ID")} kar`);
+          } else if (ev.type === "content") {
+            chars += String(ev.text ?? "").length;
+            setGenStatus(`Menulis HTML/CSS… ${chars.toLocaleString("id-ID")} karakter`);
+          } else if (ev.type === "warn") {
+            setGenStatus(String(ev.message ?? "Melanjutkan HTML…"));
+          } else if (ev.type === "error") {
+            streamErr = String(ev.message ?? "Generate prototype gagal");
           }
-        }
+        });
         if (streamErr) throw new Error(streamErr);
       }
       setInstruction("");
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal generate prototype");
+      if ((e as Error)?.name !== "AbortError") {
+        setError(e instanceof Error ? e.message : "Gagal generate prototype");
+      }
     } finally {
+      if (genAbortRef.current === ac) genAbortRef.current = null;
       setGenBusy(false);
       setGenStatus("");
     }
@@ -269,7 +262,7 @@ export default function PrototypeStudioPage() {
 
         {/* Main preview & iterate bar */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
-          {error && (
+          {error && !active && (
             <div
               className="mx-4 mt-4 px-3.5 py-2.5 rounded-ctl border text-[13px] flex items-start justify-between gap-3 shrink-0"
               style={{ background: "var(--danger-soft)", borderColor: "var(--danger-ink)", color: "var(--danger-ink)" }}

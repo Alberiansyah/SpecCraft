@@ -25,9 +25,9 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const cfg = getLlmConfig();
   const qa = questions.map((q: { no: number; text: string }) => `${q.no}. ${q.text}`).join("\n");
   const context = src ? `Konteks: PRD produk berikut.\n\n${src.contentMd.slice(0, 12000)}\n\n` : "";
-  const system = openOptionsPrompt(project.outputLanguage);
+  const system = openOptionsPrompt(src?.language ?? project.outputLanguage);
   const user = `${context}Pertanyaan terbuka dari PRD:\n${qa}\n\nHasilkan opsi jawaban sebagai array JSON.`;
-  const raw = await llmComplete(cfg, system, user, 4096);
+  const raw = await llmComplete(cfg, system, user, 4096, req.signal);
   const start = raw.indexOf("[");
   const end = raw.lastIndexOf("]");
   if (start < 0 || end <= start) {
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     arr = JSON.parse(sliced);
   } catch {
     // JSON rusak/terpotong → minta ulang ke model dengan konteks error (maks 2×) sebelum menyerah
-    const fixed = await retryWithFeedback(cfg, system, user, sliced);
+    const fixed = await retryWithFeedback(cfg, system, user, sliced, req.signal);
     if (!fixed) {
       return NextResponse.json({ error: "JSON opsi tidak valid" }, { status: 502 });
     }
@@ -67,13 +67,15 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
 }
 
 /** Panggil ulang LLM dengan konteks error — maks 2 percobaan tambahan sebelum fallback manual. */
-async function retryWithFeedback(cfg: ReturnType<typeof getLlmConfig>, system: string, user: string, badRaw: string): Promise<string> {
+async function retryWithFeedback(cfg: ReturnType<typeof getLlmConfig>, system: string, user: string, badRaw: string, signal?: AbortSignal): Promise<string> {
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) break;
     const raw = await llmComplete(
       cfg,
       system,
       `${user}\n\nPercobaan sebelumnya BUKAN array JSON yang valid (${badRaw.slice(0, 200)}…). Keluarkan HANYA array JSON sesuai format — tanpa teks lain, tanpa pembungkus.`,
-      4096
+      4096,
+      signal
     );
     const s = raw.indexOf("[");
     const e = raw.lastIndexOf("]");

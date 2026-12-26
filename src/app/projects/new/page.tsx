@@ -20,6 +20,9 @@ import {
   CheckCircle2,
   Check,
   Clock,
+  Search,
+  Sparkles,
+  Palette,
 } from "lucide-react";
 import Link from "next/link";
 import { TopNav } from "@/components/AppShell";
@@ -109,6 +112,55 @@ const STACK_SUGGESTIONS = [
   "Electron / Tauri + React",
 ];
 
+const NEW_STARTERS = [
+  {
+    label: "Kasir Kopi UMKM",
+    name: "Kasir Kopi Rina",
+    idea: "Aplikasi kasir web responsif untuk kedai kopi kecil. Kasir memilih menu & varian ukuran/gula, menghitung total & kembalian, mencatat pembayaran tunai/QRIS, dan mencetak struk ringkas. Pemilik memantau omzet harian, menu terlaris, dan stok bahan menipis.",
+    targetUser: "Kasir & pemilik kedai kopi",
+    platform: "Web responsif (desktop + mobile)",
+  },
+  {
+    label: "SaaS Manajemen Proyek",
+    name: "AlurKerja Tasks",
+    idea: "Workspace manajemen proyek tim kecil berisi board Kanban, daftar tugas dengan tenggat & prioritas, komentar per tugas, dan ringkasan progres mingguan. Mendukung role Admin dan Member dengan filter cepat berdasarkan status dan assignee.",
+    targetUser: "PM & tim kecil (5–25 orang)",
+    platform: "Web App / Dashboard Desktop",
+  },
+  {
+    label: "Booking Klinik",
+    name: "AntreSehat Klinik",
+    idea: "Sistem booking jadwal dokter dan antrean pasien untuk klinik pratama. Pasien memilih poli, dokter, dan slot jam lalu menerima nomor antrean; resepsionis mengelola check-in, status panggilan, dan rekap kunjungan harian.",
+    targetUser: "Pasien & resepsionis klinik",
+    platform: "Web responsif (desktop + mobile)",
+  },
+  {
+    label: "LMS Kursus Online",
+    name: "RuangBelajar LMS",
+    idea: "Platform kursus online terstruktur berisi katalog kelas, kurikulum video & materi teks, kuis singkat per modul, progres belajar siswa, dan sertifikat selesai. Instruktur dapat membuat modul dan memantau kelulusan peserta.",
+    targetUser: "Peserta & instruktur kursus",
+    platform: "Web responsif (desktop + mobile)",
+  },
+];
+
+const DELTA_STARTERS = [
+  {
+    label: "Tambah Pembayaran QRIS",
+    idea: "Tambahkan metode pembayaran QRIS otomatis di halaman checkout dengan pembuatan kode dinamis, polling/webhook status pembayaran, dan batas waktu kedaluwarsa 15 menit.",
+    mustNotChange: "Transaksi tunai & riwayat order lama tetap berjalan persis seperti sekarang\nEndpoint /api/orders/cash tidak boleh diubah",
+  },
+  {
+    label: "Export Laporan CSV/PDF",
+    idea: "Tambahkan tombol export laporan transaksi ke format CSV dan ringkasan cetak PDF sesuai filter tanggal & status yang sedang aktif di halaman laporan.",
+    mustNotChange: "Perhitungan saldo, query list laporan utama, dan hak akses admin tetap utuh",
+  },
+  {
+    label: "Tambah RBAC & Audit Log",
+    idea: "Tambahkan pembagian role Admin vs Staff pada aksi sensitif (hapus data & ubah pengaturan) beserta tabel audit log yang mencatat siapa mengubah apa dan kapan.",
+    mustNotChange: "Alur login/session existing dan data pengguna lama tetap kompatibel tanpa wajib reset password",
+  },
+];
+
 function NewProjectInner() {
   const router = useRouter();
   const search = useSearchParams();
@@ -163,6 +215,7 @@ function NewProjectInner() {
   const cloneOpts = { structure: true, stack: true, api_patterns: true, criteria_style: true };
   const [adjustments, setAdjustments] = useState("");
   const [cloneSuggestedName, setCloneSuggestedName] = useState("");
+  const [cloneSearch, setCloneSearch] = useState("");
   const [clonePreview, setClonePreview] = useState<{
     slug: string;
     loading: boolean;
@@ -231,6 +284,15 @@ function NewProjectInner() {
     () => existingProjects.filter((p) => (p.latest_prd_version_no ?? 0) > 0),
     [existingProjects]
   );
+  const filteredPrdProjects = useMemo(() => {
+    const q = cloneSearch.trim().toLowerCase();
+    if (!q) return prdProjects;
+    return prdProjects.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        (p.idea_snippet ?? "").toLowerCase().includes(q)
+    );
+  }, [prdProjects, cloneSearch]);
   const cloneSource = useMemo(
     () => prdProjects.find((p) => p.id === sourceProjectId) ?? null,
     [prdProjects, sourceProjectId]
@@ -930,35 +992,144 @@ function NewProjectInner() {
     <div className="min-h-screen flex flex-col">
       <TopNav />
       <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <Link href="/" className="sc-btn sc-btn-ghost !px-2 -ml-2 mb-4 text-[12.5px]">
-          <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Kembali ke Workspace
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <Link href="/" className="sc-btn sc-btn-ghost !px-2 -ml-2 text-[12.5px]">
+            <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+            Kembali ke Workspace
+          </Link>
+          <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider" style={{ color: "var(--ink-muted)" }} aria-label="Tahap pembuatan proyek">
+            <span style={{ color: "var(--ink-primary)", fontWeight: 600 }}>01 Mode</span>
+            <span>→</span>
+            <span style={{ color: (mode === "clone" ? Boolean(cloneSource || probe) : idea.trim().length >= 20) ? "var(--safe-ink)" : "var(--ink-primary)" }}>
+              02 Sumber &amp; Deskripsi
+            </span>
+            <span>→</span>
+            <span>03 Opsi &amp; Buat</span>
+          </div>
+        </div>
 
-        <h1 className="font-serif text-[30px] leading-tight font-medium tracking-tight mb-1.5">
+        <h1 className="font-serif text-[32px] leading-tight font-medium tracking-tight mb-1.5">
           {mode === "new" ? "Bikin Proyek Baru" : mode === "delta" ? "Tambah Fitur / Perubahan (1→N)" : "Clone Pola Arsitektur"}
         </h1>
-        <p className="text-[13.5px] mb-6" style={{ color: "var(--ink-secondary)" }}>
+        <p className="text-[13.5px] mb-6 max-w-[72ch]" style={{ color: "var(--ink-secondary)" }}>
           {mode === "new"
-            ? "Ceritakan ide aplikasimu apa adanya. AI akan mengklarifikasi 5 keputusan penting sebelum menulis PRD 15 section."
+            ? "Ceritakan ide aplikasimu apa adanya. AI akan mengklarifikasi 5 keputusan penting sebelum menulis PRD 15 section lengkap beserta DESIGN.md & prototype."
             : mode === "delta"
               ? "Arahkan langsung ke folder root repo lokal atau URL Git — sistem akan otomatis mendeteksi stack, membaca kontrak repo, dan menjalankan AI Recon 2-pass yang aman."
               : "Pilih sumber clone: PRD yang sudah selesai (disalin menjadi proyek baru), atau folder lokal / repo Git aplikasi existing untuk dirombak total — pindah stack/bahasa, bahasa output, maupun desain UI ulang."}
         </p>
 
-        {/* Segmented Dual-Mode Switch */}
-        <div className="sc-seg flex-wrap mb-6" role="tablist">
-          <button type="button" className={mode === "new" ? "on" : ""} onClick={() => setMode("new")}>
-            <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-            Bikin Baru (0→1)
+        {/* Visual Mode Switcher Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6" role="tablist" aria-label="Pilih mode pembuatan proyek">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "new"}
+            onClick={() => setMode("new")}
+            className="text-left rounded-panel p-4 border transition-colors flex flex-col gap-2"
+            style={{
+              background: mode === "new" ? "var(--accent-soft)" : "var(--bg-surface)",
+              borderColor: mode === "new" ? "var(--accent-primary)" : "var(--border-default)",
+              boxShadow: mode === "new" ? "0 0 0 1px var(--accent-primary)" : "none",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="w-8 h-8 rounded-ctl inline-flex items-center justify-center border"
+                style={{
+                  background: mode === "new" ? "var(--accent-primary)" : "var(--bg-subtle)",
+                  borderColor: mode === "new" ? "var(--accent-primary)" : "var(--border-default)",
+                  color: mode === "new" ? "var(--on-accent)" : "var(--ink-secondary)",
+                }}
+              >
+                <FilePlus2 className="w-4 h-4" strokeWidth={1.6} />
+              </span>
+              <span className="sc-tag !text-[10px]" style={mode === "new" ? { background: "var(--bg-surface)", color: "var(--accent-primary)", borderColor: "var(--accent-primary)" } : undefined}>
+                15 SECTION
+              </span>
+            </div>
+            <div>
+              <div className="text-[14px] font-semibold leading-snug" style={{ color: "var(--ink-primary)" }}>
+                Bikin Baru (0→1)
+              </div>
+              <p className="text-[12px] mt-0.5 leading-snug" style={{ color: "var(--ink-secondary)" }}>
+                Dari ide mentah → klarifikasi → PRD lengkap, DESIGN.md &amp; prototype.
+              </p>
+            </div>
           </button>
-          <button type="button" className={mode === "delta" ? "on" : ""} onClick={() => setMode("delta")}>
-            <GitBranch className="w-3.5 h-3.5" strokeWidth={1.5} />
-            Tambah Fitur / Delta (1→N)
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "delta"}
+            onClick={() => setMode("delta")}
+            className="text-left rounded-panel p-4 border transition-colors flex flex-col gap-2"
+            style={{
+              background: mode === "delta" ? "var(--info-soft)" : "var(--bg-surface)",
+              borderColor: mode === "delta" ? "var(--info-ink)" : "var(--border-default)",
+              boxShadow: mode === "delta" ? "0 0 0 1px var(--info-ink)" : "none",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="w-8 h-8 rounded-ctl inline-flex items-center justify-center border"
+                style={{
+                  background: mode === "delta" ? "var(--info-ink)" : "var(--bg-subtle)",
+                  borderColor: mode === "delta" ? "var(--info-ink)" : "var(--border-default)",
+                  color: mode === "delta" ? "#FFFFFF" : "var(--ink-secondary)",
+                }}
+              >
+                <GitBranch className="w-4 h-4" strokeWidth={1.6} />
+              </span>
+              <span className="sc-tag !text-[10px]" style={mode === "delta" ? { background: "var(--bg-surface)", color: "var(--info-ink)", borderColor: "var(--info-ink)" } : undefined}>
+                11 / 9 SECTION
+              </span>
+            </div>
+            <div>
+              <div className="text-[14px] font-semibold leading-snug" style={{ color: "var(--ink-primary)" }}>
+                Tambah Fitur / Delta (1→N)
+              </div>
+              <p className="text-[12px] mt-0.5 leading-snug" style={{ color: "var(--ink-secondary)" }}>
+                Hubungkan repo lokal/Git → AI Recon aman → Delta PRD &amp; Risk Gate.
+              </p>
+            </div>
           </button>
-          <button type="button" className={mode === "clone" ? "on" : ""} onClick={() => setMode("clone")}>
-            <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
-            Clone Pola
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "clone"}
+            onClick={() => setMode("clone")}
+            className="text-left rounded-panel p-4 border transition-colors flex flex-col gap-2"
+            style={{
+              background: mode === "clone" ? "var(--safe-soft)" : "var(--bg-surface)",
+              borderColor: mode === "clone" ? "var(--safe-ink)" : "var(--border-default)",
+              boxShadow: mode === "clone" ? "0 0 0 1px var(--safe-ink)" : "none",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="w-8 h-8 rounded-ctl inline-flex items-center justify-center border"
+                style={{
+                  background: mode === "clone" ? "var(--safe-ink)" : "var(--bg-subtle)",
+                  borderColor: mode === "clone" ? "var(--safe-ink)" : "var(--border-default)",
+                  color: mode === "clone" ? "#FFFFFF" : "var(--ink-secondary)",
+                }}
+              >
+                <Copy className="w-4 h-4" strokeWidth={1.6} />
+              </span>
+              <span className="sc-tag !text-[10px]" style={mode === "clone" ? { background: "var(--bg-surface)", color: "var(--safe-ink)", borderColor: "var(--safe-ink)" } : undefined}>
+                DUPLIKASI
+              </span>
+            </div>
+            <div>
+              <div className="text-[14px] font-semibold leading-snug" style={{ color: "var(--ink-primary)" }}>
+                Clone Pola
+              </div>
+              <p className="text-[12px] mt-0.5 leading-snug" style={{ color: "var(--ink-secondary)" }}>
+                Salin pola dari PRD selesai atau rombak stack/UI dari aplikasi existing.
+              </p>
+            </div>
           </button>
         </div>
 
@@ -1170,12 +1341,29 @@ function NewProjectInner() {
                   , lalu kembali ke tab Clone Pola ini.
                 </div>
               ) : (
-                <div
-                  className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5"
-                  role="radiogroup"
-                  aria-label="Pilih PRD selesai untuk di-clone"
-                >
-                  {prdProjects.map((p) => {
+                <div className="space-y-2.5">
+                  {prdProjects.length > 4 && (
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: "var(--ink-muted)" }} strokeWidth={1.5} />
+                      <input
+                        type="search"
+                        value={cloneSearch}
+                        onChange={(e) => setCloneSearch(e.target.value)}
+                        placeholder="Cari nama atau deskripsi PRD sumber…"
+                        className="sc-input !pl-8 !py-1.5 text-[12.5px]"
+                      />
+                    </div>
+                  )}
+                  <div
+                    className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5"
+                    role="radiogroup"
+                    aria-label="Pilih PRD selesai untuk di-clone"
+                  >
+                  {filteredPrdProjects.length === 0 ? (
+                    <p className="px-3 py-4 text-center text-[12.5px] rounded-ctl border border-dashed" style={{ color: "var(--ink-muted)", borderColor: "var(--border-default)" }}>
+                      Tidak ada PRD yang cocok dengan &quot;{cloneSearch}&quot;.
+                    </p>
+                  ) : filteredPrdProjects.map((p) => {
                     const selected = sourceProjectId === p.id;
                     const previewOpen = clonePreview?.slug === p.slug;
                     const pv = previewOpen ? clonePreview : null;
@@ -1217,6 +1405,11 @@ function NewProjectInner() {
                                 {p.has_design_md && (
                                   <span className="sc-tag" style={{ background: "var(--safe-soft)", color: "var(--safe-ink)", borderColor: "var(--border-default)" }}>
                                     DESIGN.MD
+                                  </span>
+                                )}
+                                {(p.must_not_change_count ?? 0) > 0 && (
+                                  <span className="sc-tag" style={{ background: "var(--danger-soft)", color: "var(--danger-ink)", borderColor: "var(--border-default)" }}>
+                                    {p.must_not_change_count} MNC
                                   </span>
                                 )}
                                 <span className="sc-tag">{(p.latest_prd_language ?? p.output_language).toUpperCase()}</span>
@@ -1270,6 +1463,7 @@ function NewProjectInner() {
                       </div>
                     );
                   })}
+                  </div>
                 </div>
               )}
 
@@ -1355,9 +1549,43 @@ function NewProjectInner() {
                   }
                   className="sc-input"
                 />
-                <p className="font-mono text-[11px] mt-1" style={{ color: "var(--ink-muted)" }}>
-                  {idea.trim().length} karakter (min. 20)
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5">
+                  <p className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                    {idea.trim().length} karakter (min. 20)
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                      <Sparkles className="w-3 h-3" strokeWidth={1.5} />
+                      Contoh cepat:
+                    </span>
+                    {(mode === "new" ? NEW_STARTERS : DELTA_STARTERS).map((st) => (
+                      <button
+                        key={st.label}
+                        type="button"
+                        onClick={() => {
+                          if (mode === "new" && "name" in st) {
+                            setName(st.name);
+                            setIdea(st.idea);
+                            setTargetUser(st.targetUser);
+                            setPlatform(st.platform);
+                            setCustomPlatform("");
+                          } else if (mode === "delta" && "mustNotChange" in st) {
+                            setIdea(st.idea);
+                            setMustNotChangeText(st.mustNotChange);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded-tag text-[11px] border transition-colors hover:border-line-strong"
+                        style={{
+                          background: "var(--bg-subtle)",
+                          borderColor: "var(--border-default)",
+                          color: "var(--ink-secondary)",
+                        }}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             ) : (
               <div>
@@ -1480,24 +1708,48 @@ function NewProjectInner() {
             </div>
             )}
 
-            <div>
-              <div className="flex items-baseline justify-between gap-2 mb-1.5">
-                <span className="sc-label !mb-0">Arah Visual `DESIGN.md`</span>
-                <span className="font-mono text-[10.5px]" style={{ color: "var(--ink-muted)" }}>
-                  {DESIGN_PRESETS.find((p) => p.id === designPreset)?.label ?? designPreset}
-                </span>
+            {mode === "delta" ? (
+              <div
+                className="flex items-start gap-2.5 px-3.5 py-3 rounded-ctl border text-[12.5px]"
+                style={{ background: "var(--info-soft)", borderColor: "var(--info-ink)", color: "var(--ink-primary)" }}
+              >
+                <Palette className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--info-ink)" }} strokeWidth={1.6} />
+                <div>
+                  <strong className="font-medium">Kontrak visual mengikuti repo target.</strong>{" "}
+                  <span style={{ color: "var(--ink-secondary)" }}>
+                    Proyek fitur/perubahan (<code>1→N</code>) tidak membuat <code>DESIGN.md</code> baru — AI otomatis mengikuti{" "}
+                    <code>AGENTS.md</code> / <code>DESIGN.md</code> &amp; komponen existing repo agar tampilan tetap konsisten.
+                  </span>
+                </div>
               </div>
-              <DesignPresetGallery value={designPreset} onChange={setDesignPreset} />
-              {mode === "clone" && (
-                <p className="text-[11.5px] mt-1.5" style={{ color: "var(--ink-muted)" }}>
-                  {cloneSourceMode === "repo"
-                    ? "Arah visual dipakai saat generate DESIGN.md baru di workspace — pilih untuk merombak desain UI aplikasi sumber."
-                    : cloneSource?.has_design_md
-                      ? "DESIGN.md proyek sumber ikut tersalin. Arah visual di atas dipakai bila kamu generate ulang DESIGN.md di workspace."
-                      : "Proyek sumber belum punya DESIGN.md — arah visual di atas akan dipakai saat generate DESIGN.md di workspace."}
-                </p>
-              )}
-            </div>
+            ) : (
+              <div>
+                <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                  <span className="sc-label !mb-0 flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5" strokeWidth={1.5} style={{ color: "var(--ink-muted)" }} />
+                    Arah Visual `DESIGN.md`
+                  </span>
+                  <span className="font-mono text-[10.5px]" style={{ color: "var(--ink-muted)" }}>
+                    {DESIGN_PRESETS.length} template · preview disembunyikan default
+                  </span>
+                </div>
+                <DesignPresetGallery
+                  value={designPreset}
+                  onChange={setDesignPreset}
+                  collapsible
+                  defaultOpen={false}
+                />
+                {mode === "clone" && (
+                  <p className="text-[11.5px] mt-1.5" style={{ color: "var(--ink-muted)" }}>
+                    {cloneSourceMode === "repo"
+                      ? "Arah visual dipakai saat generate DESIGN.md baru di workspace — pilih untuk merombak desain UI aplikasi sumber."
+                      : cloneSource?.has_design_md
+                        ? "DESIGN.md proyek sumber ikut tersalin. Arah visual di atas dipakai bila kamu generate ulang DESIGN.md di workspace."
+                        : "Proyek sumber belum punya DESIGN.md — arah visual di atas akan dipakai saat generate DESIGN.md di workspace."}
+                  </p>
+                )}
+              </div>
+            )}
 
             {mode === "new" && (
               <details className="pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
@@ -1505,6 +1757,15 @@ function NewProjectInner() {
                   Sudah punya file PRD.md? Impor langsung sebagai baseline v1
                 </summary>
                 <div className="mt-3 space-y-2">
+                  {secretWarnings.length > 0 && (
+                    <div className="flex items-start gap-2 px-3 py-2.5 rounded-ctl border text-[12.5px]" style={{ background: "var(--danger-soft)", borderColor: "var(--danger-ink)", color: "var(--danger-ink)" }} role="alert">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+                      <div>
+                        <strong>Potensi secret terdeteksi:</strong>{" "}
+                        {secretWarnings.map((w) => `${w.pattern} (${w.sample})`).join(", ")}. Pastikan tidak ada API key atau kredensial asli di file PRD.
+                      </div>
+                    </div>
+                  )}
                   <label className="sc-btn !py-1 text-[12px] cursor-pointer">
                     <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
                     Pilih File .md
@@ -1557,9 +1818,14 @@ function NewProjectInner() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="font-mono text-[11.5px]" style={{ color: "var(--info-ink)" }}>
-              {progressLabel}
+          <div className="sc-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <span className="font-mono text-[11.5px]" style={{ color: progressLabel ? "var(--info-ink)" : "var(--ink-secondary)" }}>
+              {progressLabel ||
+                (mode === "new"
+                  ? `Mode: Bikin Baru (15 sec) · ${lang.toUpperCase()} · Preset: ${DESIGN_PRESETS.find((p) => p.id === designPreset)?.shortLabel ?? designPreset}`
+                  : mode === "delta"
+                    ? `Mode: Delta ${deltaKind === "feature" ? "Fitur (11 sec)" : "Perubahan (9 sec)"} · ${deltaSource === "repo" ? "Repo Lokal/Git" : deltaSource === "existing" ? "Proyek SpecCraft" : "Snapshot Manual"}${deltaSource === "repo" && autoRunRecon ? " · Auto Recon" : ""}`
+                    : `Mode: Clone Pola · ${cloneSourceMode === "prd" ? "PRD Selesai" : "Repo Lokal/Git"} · Preset: ${DESIGN_PRESETS.find((p) => p.id === designPreset)?.shortLabel ?? designPreset}`)}
             </span>
             <div className="flex items-center gap-2 ml-auto">
               <Link href="/" className="sc-btn">

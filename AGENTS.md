@@ -19,17 +19,21 @@ Private single-user/internal PRD & Spec workspace combining:
 - FORBIDDEN: purple/blue/pink gradients, glowing orbs, heavy drop shadows, glassmorphism everywhere, giant bouncing spinners, rounded-3xl soup.
 
 ## Security & Data Guardrails
-- Protected routes verified via `forge_session` HMAC cookie (`src/middleware.ts`). `/login` redirects authenticated users to `/`; `POST /api/logout` clears `forge_session`.
-- `saveVersion()` always runs inside `db.transaction()` — never delete historical PRD versions. Clone Pola projects (`cloneOptions` set) skip the `source_leakage` check.
-- `PUT /api/projects/[slug]/prd` always returns `checks`, `validations`, and `metrics` so autosave updates Quality Score live.
-- `PUT /api/projects/[slug]/clarifications` never downgrades `draft` or `final` projects back to `klarifikasi`.
-- `GET /api/projects/[slug]/changes` batches `changeImpactedFiles` and `changeOpenQuestions` via `inArray` (no N+1 queries).
-- `POST /api/projects/[slug]/changes/[crId]/generate` forwards `req.signal` to upstream LLM and refuses to overwrite existing `deltaPrdMarkdown` with empty output.
-- `POST /api/projects/[slug]/changes/[crId]/merge` is idempotent — returns `409 Conflict` when already `merged_to_baseline`.
+- Protected routes verified via `forge_session` HMAC cookie (`src/middleware.ts`) with constant-time comparison (`timingSafeEqualStr` / `crypto.timingSafeEqual`) and `Secure` flag on HTTPS. `/login` redirects authenticated users to `/`; `POST /api/logout` clears `forge_session`.
+- `saveVersion()` always runs inside `db.transaction()`, updates `projects.updatedAt`, and never deletes historical PRD versions. Clone Pola projects (`cloneOptions` set) skip the `source_leakage` check (including during `generate` and autosave).
+- `PUT /api/projects/[slug]/prd` wraps autosave updates inside `db.transaction()` and always returns `checks`, `validations`, and `metrics` so autosave updates Quality Score live.
+- `PUT /api/projects/[slug]/clarifications` runs inside `db.transaction()` and never downgrades `draft` or `final` projects back to `klarifikasi`; `POST /api/projects/[slug]/clarifications/generate` parses valid JSON before replacing existing rows in a single transaction and also preserves `draft`/`final`.
+- `GET /api/projects/[slug]/changes` batches `changeImpactedFiles` and `changeOpenQuestions` via `inArray` (no N+1 queries); `GET /api/projects/[slug]/export?mode=zip` also batches `changeImpactedFiles` via `inArray`.
+- `POST /api/projects/[slug]/changes/[crId]/generate` forwards `req.signal`, rejects `merged_to_baseline` CRs with `409`, preserves resolved/answered open questions, feeds answered questions into regeneration, and refuses to overwrite existing `deltaPrdMarkdown` with empty output.
+- `POST /api/projects/[slug]/changes/[crId]/merge` is atomically idempotent inside `db.transaction()` — returns `409 Conflict` when already `merged_to_baseline` and demotes delta `##` headings to `###` before appending to Master PRD.
+- `POST /api/projects/[slug]/generate`, `revise`, `translate`, `sections/regenerate`, `design`, `prototypes/[pageKey]/generate`, and `clarifications/generate` forward `req.signal` to upstream LLM `fetch()`, guard empty output before persisting, and sync `projects.outputLanguage` on `translate`.
 - `InspectorRail.tsx` maps `sectionHint` dynamically by PRD kind (`new` 15 / `feature` 11 / `change` 9).
 - `formatChecks()` always returns `check_key`.
-- `recon.ts` blocks `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*credentials*`, `*secret*`.
-- External repo/snapshot context wrapped in `<untrusted_repo_context>` / `<repo_contract_data>`.
+- `recon.ts` and `import-contract` enforce `realpath` root containment (symlink-safe), block `.env*`, `*.pem`, `*.key`, `id_rsa*`/`id_ed25519*`/`id_ecdsa*`/`id_dsa*`, `*credentials*`, `*secret*` across full normalized paths (also skipped in directory tree), reject extensionless binaries via NUL-byte probe, and read with bounded buffers.
+- External repo/snapshot context wrapped in `<untrusted_repo_context>` / `<repo_contract_data>` (including Recon Pass A and Pre-Flight) with `escapeUntrustedTag()` closing-tag escaping.
+- `DELETE /api/projects/[slug]/snapshots` scopes deletes by `projectId` and recomputes `meta.snapshotSummary`.
+- `classifyRiskHeuristic()` in `delta.ts` runs on request + impacted files + rollout steps (not full prose/Must-Not-Change boilerplate) so `SAFE` changes aren't false-positived.
+- `POST /api/projects/[slug]/preflight` tailors checks by `kind` and includes `mustNotChange`, `contractNote`, and repo/snapshot context.
 - `MarkdownPreview.tsx` escapes HTML and keeps Mermaid `securityLevel: "strict"`.
 - `PrototypePreview.tsx` renders visible preview iframes inside `<iframe sandbox="">` without `allow-scripts` or `allow-same-origin`. Hidden offscreen measurement iframe uses `sandbox="allow-same-origin"` (still without `allow-scripts`) only to read `scrollHeight` for Free Roam auto-height; `vh` units are normalized to fixed device heights (desktop 800 / mobile 844), frames are desktop 1280×800 / mobile 390×844, Scroll mode keeps iframe-internal scroll, and fullscreen fills the viewport.
 - `designMdAllowed(kind)` is true only for `kind === "new"`. For `feature`/`change`, `POST`/`PUT /api/projects/[slug]/design` return `400`; `GET` returns `design_applicable: false` plus `parent_design_available` / `parent_project_name`; prompt and ZIP emit `PARENT_DESIGN.md` as read-only reference, never a new `DESIGN.md`.

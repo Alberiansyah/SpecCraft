@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -36,6 +36,7 @@ import DeltaView, { type ChangeRequestFull } from "@/components/workspace/DeltaV
 import { DESIGN_PRESETS, normalizeKind } from "@/lib/prompts";
 import { buildIncrementalAgentPrompt } from "@/lib/delta";
 import { detectSecrets } from "@/lib/snapshot";
+import { readSseStream } from "@/lib/sse-client";
 import type { PreflightResult } from "@/lib/preflight";
 import type { CommandAction } from "@/components/CommandPalette";
 
@@ -115,6 +116,16 @@ export default function WorkspacePage() {
   const [streamStatus, setStreamStatus] = useState("");
   const thinkRef = useRef<HTMLPreElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const autosaveAbortRef = useRef<AbortController | null>(null);
+  const saveSeqRef = useRef(0);
+  const deferredContent = useDeferredValue(content);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      autosaveAbortRef.current?.abort();
+    };
+  }, []);
 
   // Diff
   const [diffSel, setDiffSel] = useState({ v1: 1, v2: 2 });
@@ -269,29 +280,49 @@ export default function WorkspacePage() {
       clarThinkRef.current.scrollTop = clarThinkRef.current.scrollHeight;
   }, [clarThink, clarView]);
 
-  // Autosave PRD manual edit
+  // Autosave PRD manual edit (dengan AbortController, sequence guard, & error handling)
   useEffect(() => {
     if (!dirty || streaming || !prdVersion || isFinal) return;
+    const contentSnapshot = content;
+    const seq = ++saveSeqRef.current;
+    const ac = new AbortController();
+    autosaveAbortRef.current?.abort();
+    autosaveAbortRef.current = ac;
     const t = setTimeout(async () => {
-      const res = await fetch(`/api/projects/${slug}/prd`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content_md: content, trigger: "manual_save" }),
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setSavedContent(content);
-        if (d.version_no) setPrdVersion(d.version_no);
-        if (d.validations) setValidations(d.validations);
-        if (d.metrics) setMetrics(d.metrics);
+      try {
+        const res = await fetch(`/api/projects/${slug}/prd`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          signal: ac.signal,
+          body: JSON.stringify({ content_md: contentSnapshot, trigger: "manual_save" }),
+        });
+        if (ac.signal.aborted || seq !== saveSeqRef.current) return;
+        if (res.ok) {
+          const d = await res.json();
+          if (seq !== saveSeqRef.current) return;
+          setSavedContent(contentSnapshot);
+          if (d.version_no) setPrdVersion(d.version_no);
+          if (d.validations) setValidations(d.validations);
+          if (d.metrics) setMetrics(d.metrics);
+        } else {
+          const d = await res.json().catch(() => ({}));
+          notify("error", d.error ?? "Gagal menyimpan otomatis perubahan PRD.");
+        }
+      } catch (e) {
+        if ((e as Error)?.name !== "AbortError" && seq === saveSeqRef.current) {
+          notify("error", "Gagal menyimpan otomatis PRD — periksa koneksi server.");
+        }
       }
     }, 3500);
-    return () => clearTimeout(t);
-  }, [content, dirty, streaming, prdVersion, isFinal, slug]);
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
+  }, [content, dirty, streaming, prdVersion, isFinal, slug, notify]);
 
-  // Extract Open Questions from active PRD
+  // Extract Open Questions from active PRD (skip regex scan selama streaming berlangsung)
   const openQs = useMemo(() => {
-    if (!content.trim()) return [];
+    if (streaming || !content.trim()) return [];
     const matches = Array.from(content.matchAll(/^##\s+(?:(\d+)\.\s+)?(.+)$/gm));
     if (!matches.length) return [];
     const last = matches.find((m) => /pertanyaan terbuka|open questions/i.test(m[2])) ?? matches[matches.length - 1];
@@ -305,10 +336,12 @@ export default function WorkspacePage() {
       if (m && !/tidak ada|none\b/i.test(m[1])) qs.push(m[1].trim());
     }
     return qs;
-  }, [content]);
+  }, [content, streaming]);
 
   // Shared SSE runner
   async function runSse(url: string, payload: Record<string, unknown>, label: string, keepExistingOnErr = true) {
+    autosaveAbortRef.current?.abort();
+    saveSeqRef.current++;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -337,49 +370,35 @@ export default function WorkspacePage() {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? `HTTP ${res.status}`);
       }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-
-      while (true) {
-        const { value, done: streamDone } = await reader.read();
-        if (streamDone) break;
-        buf += dec.decode(value, { stream: true });
-        let idx;
-        while ((idx = buf.indexOf("\n\n")) >= 0) {
-          const chunk = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          if (!chunk.startsWith("data:")) continue;
-          const ev = JSON.parse(chunk.slice(5).trim()) as Record<string, unknown>;
-          if (ev.type === "thinking") {
-            const t = String(ev.text ?? "");
-            thinkLen += t.length;
-            setThinkText((prev) => prev + t);
-            setStreamStatus(`${label} · menalar… ${thinkLen.toLocaleString("id-ID")} kar`);
-          } else if (ev.type === "content") {
-            if (!acc) setContent("");
-            if (!contentAutoShown) {
-              contentAutoShown = true;
-              // Begitu dokumen mulai ditulis, pindah ke Preview hanya bila user
-              // masih di tab Thinking (pilihan tab manual user tidak ditimpa).
-              setPrdView((v) => (v === "think" ? "preview" : v));
-            }
-            acc += String(ev.text ?? "");
-            setContent(acc);
-            setStreamStatus(`${label} · ${acc.split(/\s+/).length} kata`);
-          } else if (ev.type === "warn") {
-            setStreamStatus(String(ev.message ?? ""));
-          } else if (ev.type === "error") {
-            notify("error", String(ev.message ?? "Terjadi error saat streaming"));
-          } else if (ev.type === "done") {
-            done = true;
-            setSavedContent(acc);
-            if (typeof ev.version_no === "number") setPrdVersion(ev.version_no);
-            if (Array.isArray(ev.validations)) setValidations(ev.validations as ValidationItem[]);
-            notify("ok", `${label} selesai — v${ev.version_no ?? ""} tersimpan.`);
+      await readSseStream(res, (ev) => {
+        if (ev.type === "thinking") {
+          const t = String(ev.text ?? "");
+          thinkLen += t.length;
+          setThinkText((prev) => prev + t);
+          setStreamStatus(`${label} · menalar… ${thinkLen.toLocaleString("id-ID")} kar`);
+        } else if (ev.type === "content") {
+          if (!acc) setContent("");
+          if (!contentAutoShown) {
+            contentAutoShown = true;
+            // Begitu dokumen mulai ditulis, pindah ke Preview hanya bila user
+            // masih di tab Thinking (pilihan tab manual user tidak ditimpa).
+            setPrdView((v) => (v === "think" ? "preview" : v));
           }
+          acc += String(ev.text ?? "");
+          setContent(acc);
+          setStreamStatus(`${label} · ${acc.split(/\s+/).length} kata`);
+        } else if (ev.type === "warn") {
+          setStreamStatus(String(ev.message ?? ""));
+        } else if (ev.type === "error") {
+          notify("error", String(ev.message ?? "Terjadi error saat streaming"));
+        } else if (ev.type === "done") {
+          done = true;
+          setSavedContent(acc);
+          if (typeof ev.version_no === "number") setPrdVersion(ev.version_no);
+          if (Array.isArray(ev.validations)) setValidations(ev.validations as ValidationItem[]);
+          notify("ok", `${label} selesai — v${ev.version_no ?? ""} tersimpan.`);
         }
-      }
+      });
 
       if (!done && !acc && keepExistingOnErr) {
         setContent(prevContent);
@@ -400,6 +419,9 @@ export default function WorkspacePage() {
 
   async function generateClarifications() {
     if (clarBusy) return;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setStage("clarify");
     setClarErr("");
     setClarBusy(true);
@@ -407,52 +429,39 @@ export default function WorkspacePage() {
     setClarStatus("Menyambung ke model…");
     setClarView("think");
     try {
-      const res = await fetch(`/api/projects/${slug}/clarifications/generate`, { method: "POST" });
+      const res = await fetch(`/api/projects/${slug}/clarifications/generate`, {
+        method: "POST",
+        signal: ctrl.signal,
+      });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? "Gagal menyusun klarifikasi");
       }
       let raw: Partial<ClarItem>[] = [];
+      let nextStatus: string | undefined;
       const ct = res.headers.get("content-type") ?? "";
       if (ct.includes("text/event-stream") && res.body) {
-        const reader = res.body.getReader();
-        const dec = new TextDecoder();
-        let buf = "";
         let thinkLen = 0;
         let contentLen = 0;
         let streamErr = "";
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let idx;
-          while ((idx = buf.indexOf("\n\n")) >= 0) {
-            const chunk = buf.slice(0, idx).trim();
-            buf = buf.slice(idx + 2);
-            if (!chunk.startsWith("data:")) continue;
-            let ev: Record<string, unknown>;
-            try {
-              ev = JSON.parse(chunk.slice(5).trim()) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            if (ev.type === "thinking") {
-              const t = String(ev.text ?? "");
-              thinkLen += t.length;
-              setClarThink((prev) => prev + t);
-              setClarStatus(`AI sedang menalar pertanyaan klarifikasi… ${thinkLen.toLocaleString("id-ID")} kar`);
-            } else if (ev.type === "content") {
-              contentLen += String(ev.text ?? "").length;
-              setClarStatus(`Menyusun pertanyaan klarifikasi… ${contentLen.toLocaleString("id-ID")} kar`);
-            } else if (ev.type === "warn") {
-              setClarStatus(String(ev.message ?? "Melanjutkan…"));
-            } else if (ev.type === "error") {
-              streamErr = String(ev.message ?? "Gagal menyusun klarifikasi");
-            } else if (ev.type === "done") {
-              raw = Array.isArray(ev.items) ? (ev.items as Partial<ClarItem>[]) : [];
-            }
+        await readSseStream(res, (ev) => {
+          if (ev.type === "thinking") {
+            const t = String(ev.text ?? "");
+            thinkLen += t.length;
+            setClarThink((prev) => prev + t);
+            setClarStatus(`AI sedang menalar pertanyaan klarifikasi… ${thinkLen.toLocaleString("id-ID")} kar`);
+          } else if (ev.type === "content") {
+            contentLen += String(ev.text ?? "").length;
+            setClarStatus(`Menyusun pertanyaan klarifikasi… ${contentLen.toLocaleString("id-ID")} kar`);
+          } else if (ev.type === "warn") {
+            setClarStatus(String(ev.message ?? "Melanjutkan…"));
+          } else if (ev.type === "error") {
+            streamErr = String(ev.message ?? "Gagal menyusun klarifikasi");
+          } else if (ev.type === "done") {
+            raw = Array.isArray(ev.items) ? (ev.items as Partial<ClarItem>[]) : [];
+            if (typeof ev.project_status === "string") nextStatus = ev.project_status;
           }
-        }
+        });
         if (streamErr) throw new Error(streamErr);
       } else {
         const d = await res.json().catch(() => ({}));
@@ -470,13 +479,19 @@ export default function WorkspacePage() {
         }));
       if (!items.length) throw new Error("Model tidak menghasilkan pertanyaan klarifikasi");
       setClarifications(items);
-      setProject((p) => (p ? { ...p, status: "klarifikasi" } : p));
+      setProject((p) => {
+        if (!p) return p;
+        const preserved = p.status === "draft" || p.status === "final" ? p.status : nextStatus ?? "klarifikasi";
+        return { ...p, status: preserved };
+      });
       setClarView("questions");
       notify("ok", `${items.length} pertanyaan klarifikasi siap dijawab.`);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Gagal menyusun klarifikasi";
-      setClarErr(msg);
-      notify("error", msg);
+      if ((e as Error).name !== "AbortError") {
+        const msg = e instanceof Error ? e.message : "Gagal menyusun klarifikasi";
+        setClarErr(msg);
+        notify("error", msg);
+      }
     } finally {
       setClarBusy(false);
       setClarStatus("");
@@ -565,6 +580,9 @@ export default function WorkspacePage() {
 
   async function generateDesignMd() {
     if (designBusy) return;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setDesignBusy(true);
     setDesignStatus("Menyambung ke model…");
     setDesignThink("");
@@ -579,60 +597,45 @@ export default function WorkspacePage() {
       const res = await fetch(`/api/projects/${slug}/design`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
         body: JSON.stringify({ preset: designPreset }),
       });
       if (!res.ok || !res.body) {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? `Gagal menyusun DESIGN.md (HTTP ${res.status})`);
       }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done: streamDone } = await reader.read();
-        if (streamDone) break;
-        buf += dec.decode(value, { stream: true });
-        let idx;
-        while ((idx = buf.indexOf("\n\n")) >= 0) {
-          const chunk = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          if (!chunk.startsWith("data:")) continue;
-          let ev: Record<string, unknown>;
-          try {
-            ev = JSON.parse(chunk.slice(5).trim()) as Record<string, unknown>;
-          } catch {
-            continue;
+      await readSseStream(res, (ev) => {
+        if (ev.type === "thinking") {
+          const t = String(ev.text ?? "");
+          thinkLen += t.length;
+          setDesignThink((x) => x + t);
+          setDesignStatus(`Model sedang menalar keputusan desain… ${thinkLen.toLocaleString("id-ID")} kar`);
+        } else if (ev.type === "content") {
+          if (!contentAutoShown) {
+            contentAutoShown = true;
+            setDesignView((v) => (v === "think" ? "preview" : v));
           }
-          if (ev.type === "thinking") {
-            const t = String(ev.text ?? "");
-            thinkLen += t.length;
-            setDesignThink((x) => x + t);
-            setDesignStatus(`Model sedang menalar keputusan desain… ${thinkLen.toLocaleString("id-ID")} kar`);
-          } else if (ev.type === "content") {
-            if (!contentAutoShown) {
-              contentAutoShown = true;
-              setDesignView((v) => (v === "think" ? "preview" : v));
-            }
-            acc += String(ev.text ?? "");
-            setDesignMd(acc);
-            setDesignStatus(`Menulis DESIGN.md… ${acc.split(/\s+/).filter(Boolean).length} kata`);
-          } else if (ev.type === "warn") {
-            setDesignStatus(String(ev.message ?? ""));
-          } else if (ev.type === "error") {
-            streamErr = String(ev.message ?? "Gagal menyusun DESIGN.md");
-          } else if (ev.type === "done") {
-            done = true;
-            const finalMd = String(ev.design_md ?? acc);
-            setDesignMd(finalMd);
-            notify("ok", "DESIGN.md berhasil disusun & tersimpan.");
-          }
+          acc += String(ev.text ?? "");
+          setDesignMd(acc);
+          setDesignStatus(`Menulis DESIGN.md… ${acc.split(/\s+/).filter(Boolean).length} kata`);
+        } else if (ev.type === "warn") {
+          setDesignStatus(String(ev.message ?? ""));
+        } else if (ev.type === "error") {
+          streamErr = String(ev.message ?? "Gagal menyusun DESIGN.md");
+        } else if (ev.type === "done") {
+          done = true;
+          const finalMd = String(ev.design_md ?? acc);
+          setDesignMd(finalMd);
+          notify("ok", "DESIGN.md berhasil disusun & tersimpan.");
         }
-      }
+      });
       if (streamErr) throw new Error(streamErr);
       if (!done) throw new Error("Streaming terputus sebelum DESIGN.md selesai — hasil belum tersimpan. Coba lagi.");
     } catch (e) {
       setDesignMd(prev);
-      notify("error", e instanceof Error ? e.message : "Gagal menyusun DESIGN.md");
+      if ((e as Error).name !== "AbortError") {
+        notify("error", e instanceof Error ? e.message : "Gagal menyusun DESIGN.md");
+      }
     } finally {
       setDesignBusy(false);
       setDesignStatus("");
@@ -786,6 +789,8 @@ export default function WorkspacePage() {
 
   async function restoreVersion(vNo: number) {
     if (restoreBusy !== null) return;
+    autosaveAbortRef.current?.abort();
+    saveSeqRef.current++;
     setRestoreBusy(vNo);
     try {
       const res = await fetch(`/api/projects/${slug}/versions`, {
@@ -884,35 +889,25 @@ export default function WorkspacePage() {
         method: "POST",
         signal: ctrl.signal,
       });
-      if (!res.ok || !res.body) throw new Error("Gagal memulai stream Delta PRD");
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
+      if (!res.ok || !res.body) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error ?? "Gagal memulai stream Delta PRD");
+      }
       let acc = "";
       let thinkAcc = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const line = buf.slice(0, i).trim();
-          buf = buf.slice(i + 2);
-          if (!line.startsWith("data:")) continue;
-          const ev = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
-          if (ev.type === "thinking") {
-            thinkAcc += String(ev.text ?? "");
-            setCrThink(thinkAcc);
-          } else if (ev.type === "content") {
-            acc += String(ev.text ?? "");
-            setCrBuffer(acc.replace(/```delta-meta[\s\S]*$/i, ""));
-          } else if (ev.type === "error") {
-            notify("error", String(ev.message ?? "Error"));
-          } else if (ev.type === "done") {
-            notify("ok", `${cr.cr_code} selesai — Risk Gate: ${String(ev.risk_level).toUpperCase()}`);
-          }
+      await readSseStream(res, (ev) => {
+        if (ev.type === "thinking") {
+          thinkAcc += String(ev.text ?? "");
+          setCrThink(thinkAcc);
+        } else if (ev.type === "content") {
+          acc += String(ev.text ?? "");
+          setCrBuffer(acc.replace(/```delta-meta[\s\S]*$/i, ""));
+        } else if (ev.type === "error") {
+          notify("error", String(ev.message ?? "Error"));
+        } else if (ev.type === "done") {
+          notify("ok", `${cr.cr_code} selesai — Risk Gate: ${String(ev.risk_level).toUpperCase()}`);
         }
-      }
+      });
       await loadAll();
     } catch (e) {
       if ((e as Error).name !== "AbortError") notify("error", e instanceof Error ? e.message : "Gagal generate Delta PRD");
@@ -1030,12 +1025,18 @@ export default function WorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, content, clarifications.length, openQs.length, metrics?.qualityScore, designMd, designApplicable, slug]);
 
-  const extraCommands: CommandAction[] = [
-    { id: "cmd-gen", label: "Generate PRD", hint: "Streaming SSE", group: "Proyek", onSelect: () => runSse(`/api/projects/${slug}/generate`, { use_clarifications: true }, "Menulis PRD") },
-    { id: "cmd-new-cr", label: "Tambah Change Request Delta (1→N)", group: "Delta", onSelect: () => setNewCrOpen(true) },
-    { id: "cmd-preflight", label: "Jalankan Pre-Flight Contradiction Check", group: "Validasi", onSelect: runPreflight },
-    { id: "cmd-copy-prompt", label: "Copy Agent Prompt (ringkas)", group: "Export", onSelect: copyAgentPrompt },
-  ];
+  const extraCommands = useMemo<CommandAction[]>(
+    () => [
+      { id: "cmd-gen", label: "Generate PRD", hint: "Streaming SSE", group: "Proyek", onSelect: () => runSse(`/api/projects/${slug}/generate`, { use_clarifications: true }, "Menulis PRD") },
+      { id: "cmd-new-cr", label: "Tambah Change Request Delta (1→N)", group: "Delta", onSelect: () => setNewCrOpen(true) },
+      { id: "cmd-preflight", label: "Jalankan Pre-Flight Contradiction Check", group: "Validasi", onSelect: runPreflight },
+      { id: "cmd-copy-prompt", label: "Copy Agent Prompt (ringkas)", group: "Export", onSelect: copyAgentPrompt },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [slug, stage, activeCr?.id, activeCr?.delta_prd_markdown, project?.name]
+  );
+
+  const snapSecretWarnings = useMemo(() => detectSecrets(snapText), [snapText]);
 
   if (loadError) {
     return (
@@ -1063,8 +1064,6 @@ export default function WorkspacePage() {
       </div>
     );
   }
-
-  const snapSecretWarnings = detectSecrets(snapText);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -1686,7 +1685,7 @@ export default function WorkspacePage() {
               <div className="flex-1 overflow-y-auto min-h-0">
                 {prdView === "preview" ? (
                   <MarkdownPreview
-                    content={content}
+                    content={deferredContent}
                     streaming={streaming}
                     emptyMessage="Belum ada PRD. Buka tahap Klarifikasi atau klik Generate PRD di kanan atas."
                   />
@@ -1707,7 +1706,7 @@ export default function WorkspacePage() {
                       className="w-full h-full min-h-[65vh] p-5 bg-transparent font-mono text-[12px] leading-relaxed outline-none resize-none"
                     />
                     <div className="overflow-y-auto max-h-[80vh]">
-                      <MarkdownPreview content={content} streaming={streaming} />
+                      <MarkdownPreview content={deferredContent} streaming={streaming} />
                     </div>
                   </div>
                 ) : prdView === "versions" ? (
@@ -1894,7 +1893,7 @@ export default function WorkspacePage() {
           aria-label="Pilih arah visual DESIGN.md"
         >
           <div
-            className="w-full max-w-3xl max-h-[88vh] overflow-y-auto shadow-popover"
+            className="w-full max-w-4xl max-h-[88vh] overflow-y-auto shadow-popover"
             style={{ background: "var(--bg-surface)", border: "1px solid var(--border-strong)", borderRadius: 12 }}
             onClick={(e) => e.stopPropagation()}
           >
