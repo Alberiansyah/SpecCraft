@@ -269,7 +269,7 @@ Saat user klik `[+ Proyek Baru]`, muncul 2 kartu besar berdampingan:
 
 ### 6.6 Halaman Export & Handoff (`/projects/[slug]/export`)
 Dibuat seperti *packaging desk*:
-- Kiri: Checklist isi paket `.ZIP` — `PRD.md` (dengan frontmatter), `tasks.md`, `AGENT_PROMPT.txt` (ringkas default, merujuk `docs/spec/` + `AGENTS.md` repo), `DESIGN.md` (hanya `new`) atau `AGENTS.md repo` + `PARENT_DESIGN.md` (referensi read-only dari produk induk untuk non-new), `MUST_NOT_CHANGE.md`, `deltas/CR-*.md`, `prototypes/*.html`; bundle juga menyertakan `README.md` dan `BASELINE_SNAPSHOT.md` bila ada. Petunjuk: ekstrak ZIP ke `docs/spec/` di repo target lalu tempel `AGENT_PROMPT.txt`.
+- Kiri: Checklist isi paket `.ZIP` — `docs/spec/PRD.md` (dengan frontmatter), `docs/spec/tasks.md`, `docs/spec/AGENT_PROMPT.txt` (ringkas default, merujuk `docs/spec/` + `AGENTS.md` repo), `docs/spec/DESIGN.md` (hanya `new`) atau `AGENTS.md repo` + `docs/spec/PARENT_DESIGN.md` (referensi read-only dari produk induk untuk non-new), `docs/spec/MUST_NOT_CHANGE.md`, `docs/spec/deltas/CR-*.md`, `docs/spec/prototypes/*.html`; bundle juga menyertakan `docs/spec/README.md` dan `docs/spec/BASELINE_SNAPSHOT.md` bila ada. Petunjuk: ekstrak ZIP ke root repo target (folder `docs/spec/` sudah ada di dalam ZIP) lalu tempel `docs/spec/AGENT_PROMPT.txt`.
 - Kanan: Preview **Agent Prompt** dengan toggle `Ringkas` (default — hemat token input, merujuk file bundle) / `Lengkap` (embed PRD penuh untuk agent chat tanpa akses file), tombol utama `[Download .ZIP Bundle]` dan sekunder `[Copy Prompt]`, `PRD.md`, `DESIGN.md`, `tasks.md`, `Cetak / PDF` (print browser).
 
 ---

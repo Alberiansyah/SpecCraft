@@ -63,6 +63,8 @@ export interface ReconResult {
   pack: string;
   selectedFiles: string[];
   stats: { files: number; chars: number; truncated: string[] };
+  /** Error LLM Pass A yang tetap di-fallback (tidak boleh silent di UI). */
+  llmWarnings: string[];
 }
 
 function normalizePath(p: string): string {
@@ -240,18 +242,21 @@ Aturan:
   const raw = await llmComplete(cfg, system, user, Math.min(cfg.maxTokens, 4096));
   const start = raw.indexOf("[");
   const end = raw.lastIndexOf("]");
-  if (start < 0 || end <= start) return [];
-  try {
-    const arr = JSON.parse(raw.slice(start, end + 1));
-    if (!Array.isArray(arr)) return [];
-    return arr
-      .filter((x): x is string => typeof x === "string")
-      .map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, ""))
-      .filter((p) => p && !p.includes("..") && !isSensitiveFile(p) && !BINARY_EXTS.has(path.extname(p).toLowerCase()))
-      .slice(0, MAX_SELECTED);
-  } catch {
-    return [];
+  if (start < 0 || end <= start) {
+    throw new Error("Model tidak mengembalikan array JSON path file");
   }
+  let arr: unknown;
+  try {
+    arr = JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    throw new Error("JSON pilihan file dari model tidak valid");
+  }
+  if (!Array.isArray(arr)) throw new Error("Respons model bukan array JSON path file");
+  return arr
+    .filter((x): x is string => typeof x === "string")
+    .map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, ""))
+    .filter((p) => p && !p.includes("..") && !isSensitiveFile(p) && !BINARY_EXTS.has(path.extname(p).toLowerCase()))
+    .slice(0, MAX_SELECTED);
 }
 
 /** Resolve input user (path lokal atau URL Git) → path lokal yang bisa dibaca (URL di-clone ke cache). */
@@ -297,12 +302,16 @@ export async function reconRepo(repoPathInput: string, idea: string): Promise<Re
   }
   const keyFiles = keyParts.join("\n\n") || "(tidak ada)";
 
-  // Pass A — LLM pilih file relevan
+  // Pass A — LLM pilih file relevan. Kegagalan tidak boleh silent: fallback pack
+  // tetap dibuat, tetapi errornya dikembalikan ke UI sebagai peringatan.
   let selected: string[] = [];
+  const llmWarnings: string[] = [];
   try {
     selected = await selectFiles(getLlmConfig(), tree, keyFiles, idea);
-  } catch {
-    selected = []; // fallback: pack tetap dibuat tanpa file terpilih
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    llmWarnings.push(`Pass A AI Recon gagal (${msg}) — recon memakai pack deterministik tanpa file terpilih.`);
+    selected = [];
   }
 
   // Pass B — baca file terpilih paralel (batch 6) dengan cap total & urutan tetap
@@ -372,5 +381,6 @@ export async function reconRepo(repoPathInput: string, idea: string): Promise<Re
     pack,
     selectedFiles: selected,
     stats: { files: fileBlocks.length, chars: pack.length, truncated },
+    llmWarnings,
   };
 }

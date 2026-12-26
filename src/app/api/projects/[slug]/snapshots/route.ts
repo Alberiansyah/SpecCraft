@@ -89,19 +89,25 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
 
     let summary = summarizeSnapshotDeterministic(allSnaps);
     let aiUsed = false;
+    let aiError: string | null = null;
 
     if (body.run_ai_extract) {
       const cfg = getLlmConfig();
-      if (cfg.apiKey) {
+      if (!cfg.apiKey) {
+        aiError = "API Key LLM belum diatur di halaman Pengaturan";
+      } else {
         try {
           const { system, user } = baselineExtractorPrompt(proj.outputLanguage, allSnaps);
           const extracted = await llmComplete(cfg, system, user, 4096);
           if (extracted.trim().length > 40) {
             summary = extracted.trim();
             aiUsed = true;
+          } else {
+            aiError = "Model tidak mengembalikan ringkasan baseline yang memadai";
           }
-        } catch {
-          // Fallback ke ringkasan deterministik agar data snapshot tetap tersimpan aman
+        } catch (e) {
+          // Snapshot tetap aman dengan ringkasan deterministik, tetapi error LLM wajib dilaporkan ke UI.
+          aiError = e instanceof Error ? e.message : String(e);
         }
       }
     }
@@ -115,6 +121,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
     return NextResponse.json({
       saved: inserted.length,
       ai_extracted: aiUsed,
+      ai_error: aiError,
       secret_warnings: secretWarnings,
       baseline_summary: summary,
     });
@@ -135,7 +142,15 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
       return NextResponse.json({ error: "API Key LLM belum diatur di halaman Pengaturan" }, { status: 400 });
     }
     const { system, user } = baselineExtractorPrompt(proj.outputLanguage, allSnaps);
-    const extracted = await llmComplete(cfg, system, user, 4096);
+    let extracted = "";
+    try {
+      extracted = await llmComplete(cfg, system, user, 4096);
+    } catch (e) {
+      return NextResponse.json(
+        { error: `LLM gagal mengekstrak snapshot: ${e instanceof Error ? e.message : String(e)}` },
+        { status: 502 }
+      );
+    }
     const summary = extracted.trim() || summarizeSnapshotDeterministic(allSnaps);
 
     db.update(projects)
@@ -143,7 +158,11 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
       .where(eq(projects.id, proj.id))
       .run();
 
-    return NextResponse.json({ ai_extracted: true, baseline_summary: summary });
+    return NextResponse.json({
+      ai_extracted: Boolean(extracted.trim()),
+      ai_error: extracted.trim() ? null : "Model mengembalikan ringkasan kosong",
+      baseline_summary: summary,
+    });
   }
 
   return NextResponse.json({ error: "Payload snapshot kosong" }, { status: 400 });

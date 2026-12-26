@@ -14,6 +14,8 @@ export interface PreflightResult {
   verdict: "ready" | "needs_fix" | "blocked";
   summary: string;
   issues: PreflightIssue[];
+  /** Diisi bila output LLM tidak bisa diparse — UI wajib menampilkan error, bukan "selesai". */
+  error?: string;
 }
 
 export function preflightPrompt(
@@ -114,12 +116,14 @@ export function parsePreflightResult(raw: string, model?: string): PreflightResu
       : [];
     return { checkedAt: Date.now(), model, verdict, summary, issues };
   } catch {
+    const error = "Hasil LLM belum berformat JSON — coba jalankan ulang Pre-Flight Check.";
     return {
       checkedAt: Date.now(),
       model,
       verdict: "needs_fix",
-      summary: "Hasil LLM belum berformat JSON — coba jalankan ulang Pre-Flight Check.",
+      summary: error,
       issues: [],
+      error,
     };
   }
 }

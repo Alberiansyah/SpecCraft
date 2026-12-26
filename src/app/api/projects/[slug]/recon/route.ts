@@ -32,6 +32,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       repo_path: result.source,
       files: result.selectedFiles,
       stats: result.stats,
+      warnings: result.llmWarnings,
       at,
     });
   } catch (err) {

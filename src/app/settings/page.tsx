@@ -40,11 +40,17 @@ export default function SettingsPage() {
       .catch(() => {});
 
     fetch("/api/llm-models")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d && Array.isArray(d.models)) setModels(d.models);
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error ?? `Gagal memuat daftar model (HTTP ${r.status})`);
+        if (Array.isArray(d.models)) setModels(d.models);
       })
-      .catch(() => {});
+      .catch((e) => {
+        setMsg({
+          kind: "error",
+          text: e instanceof Error ? e.message : "Gagal memuat daftar model — koneksi ke server terputus.",
+        });
+      });
   }, []);
 
   async function loadModels() {

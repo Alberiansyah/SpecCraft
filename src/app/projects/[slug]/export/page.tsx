@@ -78,12 +78,13 @@ export default function ExportDeskPage() {
     setTimeout(() => setCopied(false), 1800);
   }
 
+  const bundle = "docs/spec";
   const checklist: { file: string; desc: string; ready: boolean }[] = [
-    { file: "PRD.md", desc: versionNo ? `Spesifikasi utama v${versionNo} + frontmatter` : "Belum digenerate", ready: Boolean(versionNo) },
-    { file: "tasks.md", desc: "Checklist implementasi deterministik berurutan", ready: Boolean(versionNo) },
-    { file: "AGENT_PROMPT.txt", desc: "Prompt ringkas siap tempel (merujuk docs/spec/ + AGENTS.md repo)", ready: Boolean(prompts.compact) },
+    { file: `${bundle}/PRD.md`, desc: versionNo ? `Spesifikasi utama v${versionNo} + frontmatter` : "Belum digenerate", ready: Boolean(versionNo) },
+    { file: `${bundle}/tasks.md`, desc: "Checklist implementasi deterministik berurutan", ready: Boolean(versionNo) },
+    { file: `${bundle}/AGENT_PROMPT.txt`, desc: "Prompt ringkas siap tempel (merujuk docs/spec/ + AGENTS.md repo)", ready: Boolean(prompts.compact) },
     kind === "new"
-      ? { file: "DESIGN.md", desc: "Tokens CSS, tipografi, states & aturan visual", ready: hasDesign }
+      ? { file: `${bundle}/DESIGN.md`, desc: "Tokens CSS, tipografi, states & aturan visual", ready: hasDesign }
       : {
           file: "AGENTS.md repo",
           desc: "Kontrak mekanis + aturan visual repo target (dirujuk, tidak disalin)",
@@ -92,15 +93,15 @@ export default function ExportDeskPage() {
     ...(kind !== "new" && parentDesignAvailable
       ? [
           {
-            file: "PARENT_DESIGN.md",
+            file: `${bundle}/PARENT_DESIGN.md`,
             desc: `Referensi visual read-only dari ${parentDesignName ?? "produk induk"}`,
             ready: true,
           },
         ]
       : []),
-    { file: "MUST_NOT_CHANGE.md", desc: `${mncCount} batasan terkunci`, ready: mncCount > 0 },
-    { file: "deltas/CR-*.md", desc: `${changeCount} dokumen Delta PRD & prompt inkremental`, ready: changeCount > 0 },
-    { file: "prototypes/*.html", desc: `${protoCount} file HTML/CSS standalone`, ready: protoCount > 0 },
+    { file: `${bundle}/MUST_NOT_CHANGE.md`, desc: `${mncCount} batasan terkunci`, ready: mncCount > 0 },
+    { file: `${bundle}/deltas/CR-*.md`, desc: `${changeCount} dokumen Delta PRD & prompt inkremental`, ready: changeCount > 0 },
+    { file: `${bundle}/prototypes/*.html`, desc: `${protoCount} file HTML/CSS standalone`, ready: protoCount > 0 },
   ];
 
   return (
@@ -160,8 +161,8 @@ export default function ExportDeskPage() {
               Isi Paket .ZIP
             </p>
             <p className="text-[11.5px] leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
-              Ekstrak ZIP ke folder <code>docs/spec/</code> di repo target, lalu tempel{" "}
-              <code>AGENT_PROMPT.txt</code> ke coding agent.
+              Ekstrak ZIP ke root repo target (folder <code>docs/spec/</code> sudah ada di dalam ZIP), lalu tempel{" "}
+              <code>docs/spec/AGENT_PROMPT.txt</code> ke coding agent.
             </p>
             <ul className="space-y-2">
               {checklist.map((item) => (
@@ -214,7 +215,7 @@ export default function ExportDeskPage() {
             </div>
             <div className="px-4 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono" style={{ borderColor: "var(--border-subtle)", color: "var(--ink-muted)" }}>
               <span>{activePrompt ? `${activePrompt.length.toLocaleString("id-ID")} karakter` : "—"}</span>
-              <span>{promptMode === "compact" ? "Merujuk: docs/spec/PRD.md · tasks.md · AGENTS.md" : "Embed penuh"}</span>
+              <span>{promptMode === "compact" ? "Merujuk: docs/spec/PRD.md · docs/spec/tasks.md · AGENTS.md" : "Embed penuh"}</span>
             </div>
             <pre
               className="p-5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words overflow-auto"

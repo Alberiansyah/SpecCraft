@@ -356,6 +356,7 @@ export default function WorkspacePage() {
     const prevContent = content;
     let acc = "";
     let done = false;
+    let streamErr = "";
     let thinkLen = 0;
     let contentAutoShown = false;
 
@@ -390,7 +391,8 @@ export default function WorkspacePage() {
         } else if (ev.type === "warn") {
           setStreamStatus(String(ev.message ?? ""));
         } else if (ev.type === "error") {
-          notify("error", String(ev.message ?? "Terjadi error saat streaming"));
+          streamErr = String(ev.message ?? "Terjadi error saat streaming");
+          notify("error", streamErr);
         } else if (ev.type === "done") {
           done = true;
           setSavedContent(acc);
@@ -400,6 +402,9 @@ export default function WorkspacePage() {
         }
       });
 
+      if (!done && !streamErr) {
+        notify("error", `${label}: koneksi stream terputus sebelum selesai — hasil mungkin belum tersimpan lengkap.`);
+      }
       if (!done && !acc && keepExistingOnErr) {
         setContent(prevContent);
       }
@@ -545,7 +550,9 @@ export default function WorkspacePage() {
       );
       setOpenQItems(list);
     } catch (e) {
-      setOpenQErr(e instanceof Error ? e.message : "Gagal memuat opsi pertanyaan terbuka");
+      const msg = e instanceof Error ? e.message : "Gagal memuat opsi pertanyaan terbuka";
+      setOpenQErr(msg);
+      notify("error", msg);
     } finally {
       setOpenQLoading(false);
     }
@@ -570,7 +577,11 @@ export default function WorkspacePage() {
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error ?? "Pre-Flight Check gagal");
       setProject((p) => (p ? { ...p, preflight: d.preflight } : p));
-      notify("ok", "Pre-Flight Check selesai.");
+      if (typeof d.preflight?.error === "string" && d.preflight.error) {
+        notify("error", d.preflight.error);
+      } else {
+        notify("ok", "Pre-Flight Check selesai.");
+      }
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Gagal menjalankan Pre-Flight Check");
     } finally {
@@ -676,7 +687,11 @@ export default function WorkspacePage() {
       setSnapSummary(d.baseline_summary ?? "");
       setSnapText("");
       setProject((p) => (p ? { ...p, snapshot_count: (p.snapshot_count ?? 0) + 1 } : p));
-      notify("ok", d.ai_extracted ? "Snapshot diekstrak AI & tersimpan." : "Snapshot tersimpan (ringkasan deterministik).");
+      if (typeof d.ai_error === "string" && d.ai_error) {
+        notify("error", `Snapshot tersimpan, tetapi ekstraksi AI baseline gagal: ${d.ai_error}`);
+      } else {
+        notify("ok", d.ai_extracted ? "Snapshot diekstrak AI & tersimpan." : "Snapshot tersimpan (ringkasan deterministik).");
+      }
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Gagal menyimpan snapshot");
     } finally {
@@ -698,7 +713,12 @@ export default function WorkspacePage() {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error ?? "Recon repo gagal");
-      notify("ok", `Recon selesai — ${d.stats?.files ?? 0} file diindeks.`);
+      const warnings: string[] = Array.isArray(d.warnings) ? d.warnings.map(String).filter(Boolean) : [];
+      if (warnings.length) {
+        notify("error", `Recon selesai sebagian — ${warnings.join(" ")}`);
+      } else {
+        notify("ok", `Recon selesai — ${d.stats?.files ?? 0} file diindeks.`);
+      }
       await loadAll();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Recon repo gagal");
@@ -895,6 +915,8 @@ export default function WorkspacePage() {
       }
       let acc = "";
       let thinkAcc = "";
+      let done = false;
+      let streamErr = "";
       await readSseStream(res, (ev) => {
         if (ev.type === "thinking") {
           thinkAcc += String(ev.text ?? "");
@@ -903,11 +925,16 @@ export default function WorkspacePage() {
           acc += String(ev.text ?? "");
           setCrBuffer(acc.replace(/```delta-meta[\s\S]*$/i, ""));
         } else if (ev.type === "error") {
-          notify("error", String(ev.message ?? "Error"));
+          streamErr = String(ev.message ?? "Error");
+          notify("error", streamErr);
         } else if (ev.type === "done") {
+          done = true;
           notify("ok", `${cr.cr_code} selesai — Risk Gate: ${String(ev.risk_level).toUpperCase()}`);
         }
       });
+      if (!done && !streamErr) {
+        notify("error", `${cr.cr_code}: koneksi stream terputus sebelum selesai — Delta PRD mungkin belum tersimpan.`);
+      }
       await loadAll();
     } catch (e) {
       if ((e as Error).name !== "AbortError") notify("error", e instanceof Error ? e.message : "Gagal generate Delta PRD");

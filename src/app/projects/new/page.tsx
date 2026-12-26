@@ -554,9 +554,11 @@ function NewProjectInner() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ repo_path: cleanPath }),
             });
+            const rData = await rRes.json().catch(() => ({}));
             if (!rRes.ok) {
-              const rData = await rRes.json().catch(() => ({}));
               reconError = rData.error ?? `Recon gagal (HTTP ${rRes.status})`;
+            } else if (Array.isArray(rData.warnings) && rData.warnings.length) {
+              reconError = rData.warnings.map(String).join(" ");
             }
           } catch (e) {
             reconError = e instanceof Error ? e.message : "Koneksi ke server terputus";
@@ -694,9 +696,11 @@ function NewProjectInner() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ repo_path: cleanPath }),
           });
+          const rData = await rRes.json().catch(() => ({}));
           if (!rRes.ok) {
-            const rData = await rRes.json().catch(() => ({}));
             reconError = rData.error ?? `Recon gagal (HTTP ${rRes.status})`;
+          } else if (Array.isArray(rData.warnings) && rData.warnings.length) {
+            reconError = rData.warnings.map(String).join(" ");
           }
         } catch (e) {
           reconError = e instanceof Error ? e.message : "Koneksi ke server terputus";
@@ -750,13 +754,21 @@ function NewProjectInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ snapshots, run_ai_extract: runAiBaseline }),
       });
+      const sData = await sRes.json().catch(() => ({}));
       if (!sRes.ok) {
-        const sData = await sRes.json().catch(() => ({}));
         setBusy(false);
         setProgressLabel("");
         setCreatedSlug(created.slug);
         return setError(
           `Proyek sudah dibuat, tetapi snapshot gagal diproses: ${sData.error ?? `HTTP ${sRes.status}`}. Buka workspace proyek untuk mencoba lagi.`
+        );
+      }
+      if (typeof sData.ai_error === "string" && sData.ai_error) {
+        setBusy(false);
+        setProgressLabel("");
+        setCreatedSlug(created.slug);
+        return setError(
+          `Proyek sudah dibuat dan snapshot tersimpan, tetapi ekstraksi AI baseline gagal: ${sData.ai_error}. Buka workspace proyek untuk menjalankan ulang ekstraksi.`
         );
       }
     }

@@ -123,6 +123,7 @@ export default function PrototypeStudioPage() {
       const contentType = res.headers.get("content-type") ?? "";
       if (contentType.includes("text/event-stream") && res.body) {
         let streamErr = "";
+        let gotDone = false;
         let chars = 0;
         let thinkLen = 0;
         await readSseStream(res, (ev) => {
@@ -138,9 +139,12 @@ export default function PrototypeStudioPage() {
             setGenStatus(String(ev.message ?? "Melanjutkan HTML…"));
           } else if (ev.type === "error") {
             streamErr = String(ev.message ?? "Generate prototype gagal");
+          } else if (ev.type === "done") {
+            gotDone = true;
           }
         });
         if (streamErr) throw new Error(streamErr);
+        if (!gotDone) throw new Error("Koneksi stream terputus sebelum prototype selesai — HTML belum tersimpan. Coba lagi.");
       }
       setInstruction("");
       await load();

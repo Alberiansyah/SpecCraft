@@ -27,7 +27,15 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const context = src ? `Konteks: PRD produk berikut.\n\n${src.contentMd.slice(0, 12000)}\n\n` : "";
   const system = openOptionsPrompt(src?.language ?? project.outputLanguage);
   const user = `${context}Pertanyaan terbuka dari PRD:\n${qa}\n\nHasilkan opsi jawaban sebagai array JSON.`;
-  const raw = await llmComplete(cfg, system, user, 4096, req.signal);
+  let raw = "";
+  try {
+    raw = await llmComplete(cfg, system, user, 4096, req.signal);
+  } catch (e) {
+    return NextResponse.json(
+      { error: `LLM gagal menyiapkan opsi jawaban: ${e instanceof Error ? e.message : String(e)}` },
+      { status: 502 }
+    );
+  }
   const start = raw.indexOf("[");
   const end = raw.lastIndexOf("]");
   if (start < 0 || end <= start) {
@@ -39,7 +47,15 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     arr = JSON.parse(sliced);
   } catch {
     // JSON rusak/terpotong → minta ulang ke model dengan konteks error (maks 2×) sebelum menyerah
-    const fixed = await retryWithFeedback(cfg, system, user, sliced, req.signal);
+    let fixed = "";
+    try {
+      fixed = await retryWithFeedback(cfg, system, user, sliced, req.signal);
+    } catch (e) {
+      return NextResponse.json(
+        { error: `LLM gagal menyiapkan opsi jawaban: ${e instanceof Error ? e.message : String(e)}` },
+        { status: 502 }
+      );
+    }
     if (!fixed) {
       return NextResponse.json({ error: "JSON opsi tidak valid" }, { status: 502 });
     }

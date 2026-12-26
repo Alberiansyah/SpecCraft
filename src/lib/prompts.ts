@@ -631,7 +631,7 @@ export function agentPrompt(opts: {
   const designRuleCompact =
     kind === "new"
       ? ownDesign
-        ? "Ikuti `DESIGN.md` (salin dari bundle ke root repo target) sebagai sumber kebenaran visual — jangan improvisasi palette/font/komponen sendiri."
+        ? `Ikuti \`DESIGN.md\` di root repo target (salin dari \`${bundleDir}/DESIGN.md\`) sebagai sumber kebenaran visual — jangan improvisasi palette/font/komponen sendiri.`
         : "Ikuti gaya visual & design system yang sudah ada di repo (atau `DESIGN.md` repo bila ada); jangan improvisasi gaya generik sendiri."
       : "Ikuti kontrak visual repo (`AGENTS.md`/`CLAUDE.md`, `DESIGN.md` repo bila ada, dan token/komponen existing); jangan improvisasi palette/font/design system baru.";
 
@@ -683,7 +683,7 @@ export function agentPrompt(opts: {
     parts.push(
       `${intro}
 
-MODE REFERENSI FILE — PRD tidak di-embed di prompt ini. Ekstrak isi ZIP bundle SpecCraft ke folder \`${bundleDir}/\` di repo target (atau lokasi lain yang bisa kamu baca), lalu baca file berikut SEBELUM menulis kode, urutannya:
+MODE REFERENSI FILE — PRD tidak di-embed di prompt ini. Ekstrak ZIP bundle SpecCraft ke root repo target — di dalam ZIP sudah ada folder \`${bundleDir}/\` sehingga file berada di \`${bundleDir}/PRD.md\` (jangan ekstrak ke dalam folder \`${bundleDir}/\` agar tidak dobel; bila diletakkan di lokasi lain, sesuaikan path \`${bundleDir}/\` di bawah). Lalu baca file berikut SEBELUM menulis kode, urutannya:
 ${readList.join("\n")}
 
 SEBELUM EKSEKUSI (wajib, jangan dilewati):
