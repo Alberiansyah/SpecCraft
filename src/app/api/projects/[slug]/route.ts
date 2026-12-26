@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { projects, prdVersions, validationResults, clarifications, changeRequests, pagePrototypes, projectSnapshots } from "@/lib/db/schema";
 import { eq, desc, sql } from "drizzle-orm";
 import { computePrdMetrics } from "@/lib/validate";
+import { designMdAllowed, normalizeKind } from "@/lib/prompts";
 
 async function findProject(slug: string) {
   return db.select().from(projects).where(eq(projects.slug, slug)).get() ?? null;
@@ -61,6 +62,9 @@ export async function GET(_req: NextRequest, ctx: { params: { slug: string } }) 
     .where(eq(projectSnapshots.projectId, project.id))
     .get()?.c ?? 0;
 
+  const kind = normalizeKind(project.meta?.kind);
+  const designApplicable = designMdAllowed(kind);
+
   return NextResponse.json({
     project: {
       id: project.id,
@@ -72,9 +76,10 @@ export async function GET(_req: NextRequest, ctx: { params: { slug: string } }) 
       output_language: project.outputLanguage,
       source_project_id: project.sourceProjectId,
       is_clone: Boolean(project.cloneOptions),
-      design_md: project.designMd,
-      design_md_model: project.designMdModel,
-      design_md_at: project.designMdAt,
+      design_applicable: designApplicable,
+      design_md: designApplicable ? project.designMd : null,
+      design_md_model: designApplicable ? project.designMdModel : null,
+      design_md_at: designApplicable ? project.designMdAt : null,
       repo_path: project.repoPath,
       repo_context_at: project.repoContextAt,
       repo_context_stats: project.repoContextStats,

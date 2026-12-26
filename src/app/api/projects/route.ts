@@ -55,6 +55,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     items: rows.map((r) => {
       const prd = prdInfo.get(r.id);
+      const kind = (r.meta?.kind === "change" || r.meta?.kind === "feature" ? r.meta.kind : "new") as "new" | "feature" | "change";
       return {
         id: r.id,
         slug: r.slug,
@@ -64,9 +65,9 @@ export async function GET(req: NextRequest) {
         updated_at: r.updatedAt,
         idea_snippet: r.ideaRaw.slice(0, 140),
         source_project_id: r.sourceProjectId,
-        kind: (r.meta?.kind === "change" || r.meta?.kind === "feature" ? r.meta.kind : "new") as "new" | "feature" | "change",
+        kind,
         is_clone: Boolean(r.cloneOptions),
-        has_design_md: Boolean(r.designMd),
+        has_design_md: kind === "new" && Boolean(r.designMd),
         design_preset: r.meta?.designPreset ?? null,
         latest_prd_version_no: prd?.versionNo ?? null,
         latest_prd_language: prd?.language ?? null,

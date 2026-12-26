@@ -465,6 +465,11 @@ ${id ? "Keluarkan HANYA array JSON tanpa teks lain, format:" : "Output ONLY a JS
 - ${id ? "Jangan mengarang halaman yang tidak ada di PRD." : "Do not invent pages absent from the PRD."}`;
 }
 
+/** DESIGN.md milik proyek hanya berlaku untuk proyek greenfield (new / clone pola). Feature/change memakai kontrak visual repo. */
+export function designMdAllowed(kind: PrdKind): boolean {
+  return kind === "new";
+}
+
 /** Prompt implementasi untuk agentic coding AI — komposisi murni (tanpa LLM). */
 export function agentPrompt(opts: {
   prd: string;
@@ -474,27 +479,48 @@ export function agentPrompt(opts: {
   kind?: PrdKind;
   projectName: string;
   stackHint?: string | null;
-  /** false = prompt ringkas: jangan embed PRD/DESIGN, suruh agent baca file di repo */
+  /**
+   * true = prompt lengkap: embed PRD (dan referensi visual) langsung ke prompt — untuk agent chat tanpa akses file.
+   * Default false = prompt ringkas yang merujuk file bundle SpecCraft + AGENTS.md repo (hemat token input).
+   */
   embed?: boolean;
-  /** nama file PRD & DESIGN di repo (untuk mode referensi) */
+  /** path file PRD relatif terhadap folder bundle/repo (mode ringkas) */
   prdFile?: string;
+  /** folder tempat bundle SpecCraft diekstrak di repo target (mode ringkas) */
+  bundleDir?: string;
 }): string {
   const parts: string[] = [];
   const kind = opts.kind ?? "new";
-  const effectiveDesign = opts.designMd || opts.parentDesignMd || null;
-  const designSourceLabel = opts.designMd
-    ? "DESIGN.md proyek ini"
-    : opts.parentDesignMd
-      ? `DESIGN.md proyek induk (${opts.parentProjectName ?? "parent"})`
-      : null;
+  const embed = opts.embed === true;
+  const bundleDir = (opts.bundleDir || "docs/spec").replace(/^\.?[\\/]+|[\\/]+$/g, "") || "docs/spec";
+  const prdFile = (opts.prdFile || `${bundleDir}/PRD.md`).replace(/\\/g, "/");
+  const ownDesign = designMdAllowed(kind) ? opts.designMd?.trim() || null : null;
+  const parentDesignRaw = opts.parentDesignMd?.trim() || null;
+  // new tanpa DESIGN.md sendiri (clone lama) boleh mewarisi DESIGN.md induk; feature/change hanya referensi read-only
+  const parentDesign = kind === "new" ? (ownDesign ? null : parentDesignRaw) : parentDesignRaw;
+  const parentName = opts.parentProjectName ?? "proyek induk";
 
   const intro =
     kind === "new"
       ? `Kamu adalah senior fullstack engineer + UI designer. Implementasikan produk berikut secara front-end first: bangun UI lengkap dengan mock data dulu (asumsikan kontrak API dari PRD), baru backend, DB, dan integrasi menyusul.`
       : `Kamu adalah senior fullstack engineer + UI designer. Implementasikan ${kind === "feature" ? "FITUR / MODUL BARU" : "PERUBAHAN"} berikut di atas aplikasi yang SUDAH ADA. Patuhi aturan "Wajib Tidak Berubah", kontrak repo, dan jaga konsistensi visual penuh dengan UI yang sudah ada.`;
 
+  const designRuleCompact =
+    kind === "new"
+      ? ownDesign
+        ? "Ikuti `DESIGN.md` (salin dari bundle ke root repo target) sebagai sumber kebenaran visual — jangan improvisasi palette/font/komponen sendiri."
+        : "Ikuti gaya visual & design system yang sudah ada di repo (atau `DESIGN.md` repo bila ada); jangan improvisasi gaya generik sendiri."
+      : "Ikuti kontrak visual repo (`AGENTS.md`/`CLAUDE.md`, `DESIGN.md` repo bila ada, dan token/komponen existing); jangan improvisasi palette/font/design system baru.";
+
+  const designRuleFull =
+    ownDesign || (kind === "new" && parentDesign)
+      ? `Ikuti ${ownDesign ? "DESIGN.md proyek ini" : `DESIGN.md proyek induk (${parentName})`} di bawah sebagai sumber kebenaran visual — jangan improvisasi palette/font/komponen sendiri.`
+      : kind !== "new" && parentDesign
+        ? `Ikuti PARENT_DESIGN.md di bawah sebagai referensi visual read-only dari ${parentName}; kontrak visual repo (AGENTS.md / DESIGN.md repo / komponen existing) tetap menang — jangan improvisasi design system baru.`
+        : "Ikuti gaya visual & design system yang sudah ada di repo; jangan improvisasi gaya generik sendiri.";
+
   const antiSlop = `ATURAN ANTI-AI-SLOP & KUALITAS FE (wajib, non-negotiable):
-- ${effectiveDesign ? `Ikuti ${designSourceLabel} di bawah sebagai sumber kebenaran visual — jangan improvisasi palette/font/komponen sendiri.` : "Ikuti gaya visual & design system yang sudah ada di repo; jangan improvisasi gaya generik sendiri."}
+- ${embed ? designRuleFull : designRuleCompact}
 - Tanpa gradient dekoratif, glassmorphism, atau neon glow.
 - Tanpa grid kartu identik icon-title-sentence generik.
 - Tanpa emoji sebagai ikon UI; pakai library ikon vektor di stack (mis. lucide-react).
@@ -503,14 +529,39 @@ export function agentPrompt(opts: {
 - Semua halaman & dialog wajib usable di mobile (390px, tanpa horizontal overflow) dan desktop (1440px).
 - Verifikasi visual & fungsional sebelum selesai: cek layout di 390px & 1440px, pastikan kontras terbaca, dan jalankan verification checks di PRD.`;
 
-  if (opts.embed === false) {
+  if (!embed) {
+    const readList: string[] = [
+      `1. \`${prdFile}\` — PRD ini (sumber kebenaran scope, schema, API, acceptance criteria)`,
+      `2. \`AGENTS.md\` / \`CLAUDE.md\` di root repo — kontrak mekanis repo (FINAL; bila bertentangan dengan PRD, ini yang menang)${
+        kind === "new" ? "" : ". Juga sumber aturan visual bila repo tidak punya DESIGN.md"
+      }`,
+    ];
+    if (kind === "new" && ownDesign) {
+      readList.push(
+        `3. \`DESIGN.md\` di root repo target — salin dari \`${bundleDir}/DESIGN.md\` lalu ikuti sebagai sumber kebenaran visual`
+      );
+    } else if (kind === "new") {
+      readList.push(
+        `3. \`DESIGN.md\` di root repo — bila ada, ikuti; bila belum ada, ikuti gaya visual & komponen primitif yang sudah ada di module lain; jangan improvisasi gaya sendiri`
+      );
+    } else if (parentDesign) {
+      readList.push(
+        `3. \`${bundleDir}/PARENT_DESIGN.md\` — referensi visual read-only dari ${parentName} (acuan token/pola UI; jangan diedit). Bila repo punya \`DESIGN.md\` sendiri, itu yang menang; bila tidak, ikuti \`AGENTS.md\`/\`CLAUDE.md\` + komponen primitif existing. Jangan membuat DESIGN.md/design system baru untuk fitur/perubahan ini`
+      );
+    } else {
+      readList.push(
+        `3. \`DESIGN.md\` di root repo — bila ada, ikuti; bila tidak ada, ikuti aturan visual di \`AGENTS.md\`/\`CLAUDE.md\` + gaya visual & komponen primitif yang sudah ada; jangan improvisasi design system baru`
+      );
+    }
+    readList.push(`4. \`${bundleDir}/tasks.md\` — checklist implementasi berurutan`);
+    readList.push(`5. \`${bundleDir}/MUST_NOT_CHANGE.md\` & \`${bundleDir}/BASELINE_SNAPSHOT.md\` — guardrail terkunci & baseline (bila ada di bundle)`);
+    readList.push(`6. \`${bundleDir}/deltas/\` — Delta PRD tiap Change Request & \`${bundleDir}/prototypes/\` — referensi HTML standalone (bila ada)`);
+
     parts.push(
       `${intro}
 
-MODE REFERENSI FILE — PRD tidak disertakan di prompt ini karena kamu berjalan di dalam repo. Baca file berikut SEBELUM menulis kode, urutannya:
-1. ${opts.prdFile ?? "docs/PRD.md"} — PRD ini (sumber kebenaran scope, schema, API, acceptance criteria)
-2. AGENTS.md / CLAUDE.md — kontrak mekanis repo (final; bila bertentangan dengan PRD, ini yang menang)
-3. DESIGN.md di root repo — kalau file ini belum ada di repo, ikuti gaya visual & komponen primitif yang sudah ada di module lain; jangan improvisasi gaya sendiri.
+MODE REFERENSI FILE — PRD tidak di-embed di prompt ini. Ekstrak isi ZIP bundle SpecCraft ke folder \`${bundleDir}/\` di repo target (atau lokasi lain yang bisa kamu baca), lalu baca file berikut SEBELUM menulis kode, urutannya:
+${readList.join("\n")}
 
 SEBELUM EKSEKUSI (wajib, jangan dilewati):
 - PRD adalah catatan KEPUTUSAN (kenapa + scope + acceptance criteria), bukan kontrak mekanis.
@@ -526,15 +577,21 @@ ${antiSlop}`
     `${intro}
 
 SEBELUM EKSEKUSI (wajib, jangan dilewati):
-- PRD ini adalah catatan KEPUTUSAN (kenapa + scope + acceptance criteria), bukan kontrak mekanis. Simpan/letakkan file PRD ini DI DALAM repo produk (mis. docs/prd-${opts.projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md) supaya referensi di dalamnya valid.
+- PRD ini adalah catatan KEPUTUSAN (kenapa + scope + acceptance criteria), bukan kontrak mekanis. Simpan/letakkan file PRD ini DI DALAM repo produk (mis. ${bundleDir}/PRD.md) supaya referensi di dalamnya valid.
 - Baca AGENTS.md dan dokumen kontrak lain di repo kerja (mis. docs/ADDING-A-MODULE.md) SEBELUM menulis kode. Bila PRD bertentangan dengan kontrak di repo, kontrak repo yang menang — dan catat deviasinya di AGENTS.md, bukan di PRD.
 - Bug fix/penyesuaian implementasi saat coding TIDAK boleh mengedit PRD — catat perubahan kontrak di AGENTS.md saja.
 
 ${antiSlop}`
   );
 
-  if (effectiveDesign) {
-    parts.push(`===== DESIGN.md (${designSourceLabel}) =====\n\n${effectiveDesign}`);
+  if (ownDesign) {
+    parts.push(`===== DESIGN.md =====\n\n${ownDesign}`);
+  } else if (parentDesign) {
+    parts.push(
+      kind === "new"
+        ? `===== DESIGN.md (proyek induk: ${parentName}) =====\n\n${parentDesign}`
+        : `===== PARENT_DESIGN.md (referensi visual read-only dari ${parentName}; kontrak repo tetap menang) =====\n\n${parentDesign}`
+    );
   }
   parts.push(`===== PRD — ${opts.projectName} =====\n\n${opts.prd}`);
   if (opts.stackHint?.trim()) {

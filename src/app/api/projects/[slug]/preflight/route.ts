@@ -4,6 +4,7 @@ import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getLlmConfig, llmComplete, latestVersion } from "@/lib/generator";
 import { preflightPrompt, parsePreflightResult } from "@/lib/preflight";
+import { designMdAllowed, normalizeKind } from "@/lib/prompts";
 
 export async function POST(_req: NextRequest, { params }: { params: { slug: string } }) {
   const proj = db.select().from(projects).where(eq(projects.slug, params.slug)).get();
@@ -20,7 +21,8 @@ export async function POST(_req: NextRequest, { params }: { params: { slug: stri
   }
 
   try {
-    const { system, user } = preflightPrompt(proj.outputLanguage, latest.contentMd, proj.designMd);
+    const designMd = designMdAllowed(normalizeKind(proj.meta?.kind)) ? proj.designMd : null;
+    const { system, user } = preflightPrompt(proj.outputLanguage, latest.contentMd, designMd);
     const raw = await llmComplete(cfg, system, user, 4096);
     const result = parsePreflightResult(raw, cfg.model);
 

@@ -4,9 +4,11 @@ import { projects, changeRequests, changeImpactedFiles, pagePrototypes } from "@
 import { eq, sql } from "drizzle-orm";
 import { latestVersion } from "@/lib/generator";
 import { generateTasksMd } from "@/lib/tasks";
-import { agentPrompt } from "@/lib/prompts";
+import { agentPrompt, designMdAllowed, normalizeKind } from "@/lib/prompts";
 import { buildIncrementalAgentPrompt } from "@/lib/delta";
 import JSZip from "jszip";
+
+const BUNDLE_DIR = "docs/spec";
 
 export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
@@ -16,6 +18,7 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
   const rawMode = searchParams.get("mode");
   const mode = rawMode === "commit" ? "commit" : rawMode === "tasks" ? "tasks" : rawMode === "zip" ? "zip" : "paste";
   const filename = searchParams.get("filename") === "PRD" ? "PRD.md" : `prd-${project.slug}.md`;
+  const kind = normalizeKind(project.meta?.kind);
 
   const latest = await latestVersion(project.id);
   const crs = db.select().from(changeRequests).where(eq(changeRequests.projectId, project.id)).all();
@@ -27,6 +30,18 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
     const frontmatter = latest
       ? `---\nname: ${project.name}\nslug: ${project.slug}\nversion: ${latest.versionNo}\ndate: ${date}\nlanguage: ${latest.language}\nstatus: ${project.status}\nmodel: ${latest.model ?? "-"}\n---\n\n`
       : "";
+
+    // DESIGN.md milik proyek hanya untuk kind new (greenfield/clone). feature/change memakai kontrak visual repo.
+    const ownDesign = designMdAllowed(kind) ? project.designMd?.trim() || null : null;
+    const parentProj =
+      kind !== "new" && project.sourceProjectId
+        ? db
+            .select({ name: projects.name, designMd: projects.designMd })
+            .from(projects)
+            .where(eq(projects.id, project.sourceProjectId))
+            .get()
+        : null;
+    const parentDesign = kind !== "new" ? parentProj?.designMd?.trim() || null : null;
 
     if (latest) {
       zip.file("PRD.md", frontmatter + latest.contentMd);
@@ -45,15 +60,22 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
         agentPrompt({
           projectName: project.name,
           prd: latest.contentMd,
-          designMd: project.designMd ?? null,
-          kind: project.meta?.kind === "change" || project.meta?.kind === "feature" ? project.meta.kind : "new",
+          designMd: ownDesign,
+          parentDesignMd: parentDesign,
+          parentProjectName: parentProj?.name ?? null,
+          kind,
           stackHint: project.meta?.platform ?? null,
+          embed: false,
+          bundleDir: BUNDLE_DIR,
         })
       );
     }
 
-    if (project.designMd?.trim()) {
-      zip.file("DESIGN.md", project.designMd);
+    if (ownDesign) {
+      zip.file("DESIGN.md", ownDesign);
+    }
+    if (parentDesign) {
+      zip.file("PARENT_DESIGN.md", parentDesign);
     }
 
     if (project.meta?.snapshotSummary?.trim()) {
@@ -100,11 +122,20 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
       ``,
       `Diekspor dari SpecCraft / PRDForge v3.0 pada ${date}.`,
       ``,
+      `## Cara Pakai`,
+      `1. Ekstrak isi ZIP ini ke folder \`${BUNDLE_DIR}/\` di repo target (atau lokasi lain yang bisa dibaca coding agent).`,
+      `2. Salin \`${BUNDLE_DIR}/AGENT_PROMPT.txt\` sebagai prompt pertama di coding agent (Cursor / Claude Code / Antigravity).`,
+      ownDesign ? `3. Salin \`DESIGN.md\` ke root repo target sebelum mulai coding.` : null,
+      kind !== "new"
+        ? `3. Kontrak mekanis & aturan visual mengikuti \`AGENTS.md\`/\`CLAUDE.md\` + \`DESIGN.md\` repo target (bila ada) dan komponen existing — jangan buat design system baru.`
+        : null,
+      ``,
       `## Isi Paket`,
       latest ? `- \`PRD.md\` (v${latest.versionNo}) — Dokumen spesifikasi utama` : null,
       latest ? `- \`tasks.md\` — Checklist implementasi berurutan` : null,
-      latest ? `- \`AGENT_PROMPT.txt\` — Prompt siap tempel (frontend-first + anti-slop)` : null,
-      project.designMd?.trim() ? `- \`DESIGN.md\` — Design tokens & aturan visual` : null,
+      latest ? `- \`AGENT_PROMPT.txt\` — Prompt ringkas siap tempel (merujuk file bundle + \`AGENTS.md\` repo)` : null,
+      ownDesign ? `- \`DESIGN.md\` — Design tokens & aturan visual (untuk proyek greenfield/clone)` : null,
+      parentDesign ? `- \`PARENT_DESIGN.md\` — Referensi visual read-only dari produk induk (bukan DESIGN.md baru)` : null,
       mnc.length ? `- \`MUST_NOT_CHANGE.md\` — Daftar guardrail terkunci` : null,
       crs.some((c) => c.deltaPrdMarkdown?.trim()) ? `- \`deltas/\` — Delta PRD & Incremental Prompt tiap Change Request` : null,
       protos.some((p) => p.htmlContent?.trim()) ? `- \`prototypes/\` — HTML/CSS standalone prototype per halaman` : null,

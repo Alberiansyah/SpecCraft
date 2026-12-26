@@ -3,7 +3,8 @@ import { db } from "@/lib/db";
 import { clarifications, projects } from "@/lib/db/schema";
 import { uuid } from "@/lib/crypto";
 import { eq } from "drizzle-orm";
-import { getLlmConfig, llmComplete } from "@/lib/llm";
+import { getLlmConfig, reasoningField } from "@/lib/llm";
+import { pumpStream } from "@/lib/sse";
 import { clarifyPrompt, normalizeKind } from "@/lib/prompts";
 import { normalizeQ } from "@/lib/normalize";
 import { latestVersion } from "@/lib/generator";
@@ -52,52 +53,103 @@ export async function POST(_req: NextRequest, ctx: { params: { slug: string } })
   const userPrompt = `${kind === "new" ? "Ide produk" : kind === "feature" ? "Fitur / modul baru pada produk existing" : "Perubahan yang diinginkan"}:\n\n${project.ideaRaw}${metaParts.length ? `\n\n${metaParts.join("\n")}` : ""}${parentHint}\n\nHasilkan 5 pertanyaan klarifikasi sebagai array JSON.`;
 
   const cfg = getLlmConfig();
-  const raw = await llmComplete(
-    cfg,
-    clarifyPrompt(project.outputLanguage, kind),
-    userPrompt,
-    Math.min(cfg.maxTokens, 4096)
-  );
-  const start = raw.indexOf("[");
-  const end = raw.lastIndexOf("]");
-  if (start < 0 || end <= start) {
-    return NextResponse.json({ error: "Model tidak mengembalikan JSON pertanyaan" }, { status: 502 });
+  const maxTokens = Math.min(cfg.maxTokens, 4096);
+  const system = clarifyPrompt(project.outputLanguage, kind);
+  const encoder = new TextEncoder();
+  const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+    body: JSON.stringify({
+      model: cfg.model,
+      ...reasoningField(cfg),
+      stream: true,
+      max_tokens: maxTokens,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: userPrompt },
+      ],
+    }),
+  }).catch((e) => (e instanceof Error ? e : new Error(String(e))));
+  if (upstream instanceof Error || !upstream.ok) {
+    const msg = upstream instanceof Error
+      ? upstream.message
+      : `LLM ${upstream.status} ${upstream.statusText}: ${(await upstream.text().catch(() => "")).slice(0, 300)}`;
+    return NextResponse.json({ error: `LLM gagal menyusun pertanyaan klarifikasi: ${msg}` }, { status: 502 });
   }
-  let arr: { question?: unknown; type?: unknown; context_note?: unknown; options?: unknown }[];
-  try {
-    arr = JSON.parse(raw.slice(start, end + 1));
-  } catch {
-    return NextResponse.json({ error: "JSON pertanyaan tidak valid" }, { status: 502 });
-  }
-  const qs = arr
-    .filter((x) => x && typeof x.question === "string" && x.question.trim())
-    .slice(0, 5);
-  if (!qs.length) return NextResponse.json({ error: "Model tidak menghasilkan pertanyaan" }, { status: 502 });
 
-  const saved = qs.map((x, i) => {
-    const id = uuid();
-    const { type, options } = normalizeQ(x);
-    const row = {
-      id,
-      projectId: project.id,
-      orderNo: i + 1,
-      question: String(x.question).trim(),
-      contextNote: typeof x.context_note === "string" ? x.context_note : null,
-      type,
-      options,
-    };
-    db.insert(clarifications).values(row).run();
-    return {
-      order_no: i + 1,
-      question: row.question,
-      context_note: row.contextNote,
-      type,
-      options,
-    };
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (obj: Record<string, unknown>) =>
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      try {
+        send({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: maxTokens });
+        const res = await pumpStream(
+          upstream as Response,
+          (t) => send({ type: "content", text: t }),
+          (m) => send({ type: "warn", message: m }),
+          (t) => send({ type: "thinking", text: t })
+        );
+        const raw = res.content;
+        const start = raw.indexOf("[");
+        const end = raw.lastIndexOf("]");
+        if (start < 0 || end <= start) {
+          send({ type: "error", message: "Model tidak mengembalikan JSON pertanyaan" });
+          return;
+        }
+        let arr: { question?: unknown; type?: unknown; context_note?: unknown; options?: unknown }[];
+        try {
+          arr = JSON.parse(raw.slice(start, end + 1));
+        } catch {
+          send({ type: "error", message: "JSON pertanyaan tidak valid" });
+          return;
+        }
+        const qs = arr
+          .filter((x) => x && typeof x.question === "string" && x.question.trim())
+          .slice(0, 5);
+        if (!qs.length) {
+          send({ type: "error", message: "Model tidak menghasilkan pertanyaan" });
+          return;
+        }
+
+        const saved = qs.map((x, i) => {
+          const id = uuid();
+          const { type, options } = normalizeQ(x);
+          const row = {
+            id,
+            projectId: project.id,
+            orderNo: i + 1,
+            question: String(x.question).trim(),
+            contextNote: typeof x.context_note === "string" ? x.context_note : null,
+            type,
+            options,
+          };
+          db.insert(clarifications).values(row).run();
+          return {
+            order_no: i + 1,
+            question: row.question,
+            context_note: row.contextNote,
+            type,
+            options,
+          };
+        });
+
+        db.update(projects).set({ status: "klarifikasi", updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+        // `items` mengikuti bentuk GET /clarifications agar klien bisa langsung merender tanpa refresh
+        const items = saved.map((s) => ({ ...s, answer: null, answered_at: null }));
+        send({ type: "done", questions: saved, items });
+      } catch (e) {
+        send({ type: "error", message: e instanceof Error ? e.message : "Gagal menyusun pertanyaan klarifikasi" });
+      } finally {
+        controller.close();
+      }
+    },
   });
 
-  db.update(projects).set({ status: "klarifikasi", updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
-  // `items` mengikuti bentuk GET /clarifications agar klien bisa langsung merender tanpa refresh
-  const items = saved.map((s) => ({ ...s, answer: null, answered_at: null }));
-  return NextResponse.json({ questions: saved, items });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
 }

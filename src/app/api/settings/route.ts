@@ -87,10 +87,40 @@ export async function PUT(req: NextRequest) {
   });
 }
 
-export async function POST() {
-  // test koneksi: 1 panggilan minimal
+export async function POST(req: NextRequest) {
+  // test koneksi: 1 panggilan minimal. Body opsional = nilai form saat ini yang
+  // belum tentu sudah disimpan, supaya tombol Test menguji pilihan user sekarang
+  // dan tidak diam-diam menguji model lama yang tersimpan di DB.
   try {
-    const cfg = getLlmConfig();
+    const body = await req.json().catch(() => ({}));
+    const base = getLlmConfig();
+    const cfg = { ...base };
+
+    if (typeof body.base_url === "string") {
+      const rawUrl = body.base_url.trim();
+      if (rawUrl) {
+        try {
+          const parsed = new URL(rawUrl);
+          if (!["http:", "https:"].includes(parsed.protocol)) {
+            return NextResponse.json(
+              { ok: false, error: "base_url harus menggunakan http:// atau https://" },
+              { status: 422 }
+            );
+          }
+        } catch {
+          return NextResponse.json({ ok: false, error: "Format base_url tidak valid" }, { status: 422 });
+        }
+        cfg.baseUrl = rawUrl.replace(/\/+$/, "");
+      } else {
+        cfg.baseUrl = (process.env.LLM_BASE_URL ?? "http://localhost:20128/v1").replace(/\/+$/, "");
+      }
+    }
+    if (typeof body.api_key === "string" && body.api_key.trim()) cfg.apiKey = body.api_key.trim();
+    if (typeof body.model === "string" && body.model.trim()) cfg.model = body.model.trim();
+    if (typeof body.reasoning_effort === "string") {
+      cfg.effort = ["", "low", "medium", "high"].includes(body.reasoning_effort) ? body.reasoning_effort : "";
+    }
+
     const reply = await llmComplete(cfg, "Balas tepat satu kata: OK", "ping", 16);
     return NextResponse.json({ ok: true, model: cfg.model, reply: reply.trim().slice(0, 40) });
   } catch (err) {

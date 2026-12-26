@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GitMerge, Play, Trash2, CheckCircle2, Square } from "lucide-react";
 import MarkdownPreview from "@/components/MarkdownPreview";
 import { RiskStamp } from "@/components/RiskStamp";
@@ -26,6 +26,7 @@ export default function DeltaView({
   cr,
   streaming,
   streamBuffer,
+  thinking,
   onGenerate,
   onStop,
   onMerge,
@@ -36,6 +37,7 @@ export default function DeltaView({
   cr: ChangeRequestFull;
   streaming: boolean;
   streamBuffer: string;
+  thinking: string;
   onGenerate: () => void;
   onStop: () => void;
   onMerge: () => void;
@@ -43,9 +45,34 @@ export default function DeltaView({
   onResolveQuestion: (qId: string, answer: string, resolved: boolean) => void;
   merging: boolean;
 }) {
-  const [view, setView] = useState<"preview" | "raw">("preview");
+  const [view, setView] = useState<"preview" | "raw" | "think">("preview");
+  const wasStreaming = useRef(false);
+  const contentSwitched = useRef(false);
+  const thinkRef = useRef<HTMLPreElement>(null);
   const content = streaming ? streamBuffer : cr.delta_prd_markdown;
   const unresolvedCount = cr.open_questions.filter((q) => !q.is_resolved).length;
+
+  // Saat generate dimulai: tampilkan tab Thinking (proses menalar model live).
+  // Begitu token konten pertama masuk: pindah ke Preview bila user masih di Thinking.
+  useEffect(() => {
+    if (streaming) {
+      if (!wasStreaming.current) {
+        wasStreaming.current = true;
+        contentSwitched.current = false;
+        setView("think");
+      } else if (!contentSwitched.current && streamBuffer.trim()) {
+        contentSwitched.current = true;
+        setView((v) => (v === "think" ? "preview" : v));
+      }
+    } else if (wasStreaming.current) {
+      wasStreaming.current = false;
+      setView((v) => (v === "think" && cr.delta_prd_markdown ? "preview" : v));
+    }
+  }, [streaming, streamBuffer, cr.delta_prd_markdown]);
+
+  useEffect(() => {
+    if (view === "think" && thinkRef.current) thinkRef.current.scrollTop = thinkRef.current.scrollHeight;
+  }, [thinking, view]);
 
   return (
     <div className="flex-1 flex flex-col min-w-0">
@@ -102,6 +129,9 @@ export default function DeltaView({
             <button type="button" className={view === "raw" ? "on" : ""} onClick={() => setView("raw")}>
               Markdown
             </button>
+            <button type="button" className={view === "think" ? "on" : ""} onClick={() => setView("think")}>
+              Thinking
+            </button>
           </div>
 
           <button
@@ -144,7 +174,18 @@ export default function DeltaView({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto" style={{ background: "var(--bg-canvas)" }}>
-        {view === "preview" ? (
+        {view === "think" ? (
+          <pre
+            ref={thinkRef}
+            className="p-6 font-mono text-[12px] leading-relaxed whitespace-pre-wrap"
+            style={{ color: "var(--ink-secondary)" }}
+          >
+            {thinking ||
+              (streaming
+                ? "Menunggu token reasoning dari model…"
+                : "Belum ada token reasoning. Tab ini menampilkan proses berpikir model selama generate Delta PRD.")}
+          </pre>
+        ) : view === "preview" ? (
           <MarkdownPreview
             content={content}
             streaming={streaming}

@@ -34,6 +34,7 @@ export default function PrototypeStudioPage() {
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [newRoute, setNewRoute] = useState("");
+  const [thinkText, setThinkText] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -99,6 +100,7 @@ export default function PrototypeStudioPage() {
   async function generateOne(pageKey: string) {
     setGenBusy(true);
     setGenStatus("Menyambung ke model…");
+    setThinkText("");
     setError(null);
     try {
       const res = await fetch(`/api/projects/${slug}/prototypes/${encodeURIComponent(pageKey)}/generate`, {
@@ -117,6 +119,7 @@ export default function PrototypeStudioPage() {
         let buf = "";
         let streamErr = "";
         let chars = 0;
+        let thinkLen = 0;
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -133,7 +136,10 @@ export default function PrototypeStudioPage() {
               continue;
             }
             if (ev.type === "thinking") {
-              setGenStatus("Model sedang menalar tata letak & token desain…");
+              const t = String(ev.text ?? "");
+              thinkLen += t.length;
+              setThinkText((prev) => prev + t);
+              setGenStatus(`Model sedang menalar tata letak & token desain… ${thinkLen.toLocaleString("id-ID")} kar`);
             } else if (ev.type === "content") {
               chars += String(ev.text ?? "").length;
               setGenStatus(`Menulis HTML/CSS… ${chars.toLocaleString("id-ID")} karakter`);
@@ -176,7 +182,7 @@ export default function PrototypeStudioPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="h-dvh flex flex-col overflow-hidden">
       <TopNav
         active="workspace"
         rightSlot={
@@ -189,8 +195,8 @@ export default function PrototypeStudioPage() {
 
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         {/* Sidebar pages */}
-        <aside className="w-full lg:w-[272px] shrink-0 border-b lg:border-b-0 lg:border-r flex flex-col" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-default)" }}>
-          <div className="p-4 border-b space-y-2.5" style={{ borderColor: "var(--border-default)" }}>
+        <aside className="w-full lg:w-[272px] shrink-0 border-b lg:border-b-0 lg:border-r flex flex-col min-h-0 max-h-[42vh] lg:max-h-none" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-default)" }}>
+          <div className="p-4 border-b space-y-2.5 shrink-0" style={{ borderColor: "var(--border-default)" }}>
             <h1 className="font-serif text-[20px] font-medium leading-tight">Prototype Studio</h1>
             <p className="text-[12px]" style={{ color: "var(--ink-secondary)" }}>
               HTML/CSS mandiri terisolasi (<code>sandbox=&quot;&quot;</code>) berbasis token <code>DESIGN.md</code>.
@@ -215,7 +221,7 @@ export default function PrototypeStudioPage() {
             )}
           </div>
 
-          <div className="p-2 space-y-1 flex-1 overflow-y-auto">
+          <div className="p-2 space-y-1 flex-1 min-h-0 overflow-y-auto">
             {items.length === 0 ? (
               <p className="p-4 text-[12.5px] text-center" style={{ color: "var(--ink-muted)" }}>
                 Klik <strong>Ekstrak dari PRD</strong> untuk mendeteksi daftar halaman otomatis.
@@ -262,10 +268,10 @@ export default function PrototypeStudioPage() {
         </aside>
 
         {/* Main preview & iterate bar */}
-        <main className="flex-1 flex flex-col min-w-0">
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
           {error && (
             <div
-              className="mx-4 mt-4 px-3.5 py-2.5 rounded-ctl border text-[13px] flex items-start justify-between gap-3"
+              className="mx-4 mt-4 px-3.5 py-2.5 rounded-ctl border text-[13px] flex items-start justify-between gap-3 shrink-0"
               style={{ background: "var(--danger-soft)", borderColor: "var(--danger-ink)", color: "var(--danger-ink)" }}
               role="alert"
             >
@@ -276,7 +282,7 @@ export default function PrototypeStudioPage() {
             </div>
           )}
           {!active ? (
-            <div className="flex-1 flex items-center justify-center p-8">
+            <div className="flex-1 min-h-0 overflow-auto flex items-center justify-center p-8">
               <div className="sc-panel border-dashed p-8 max-w-md text-center space-y-3">
                 <h2 className="font-serif text-[22px] font-medium">Belum ada halaman dipilih</h2>
                 <p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
@@ -289,7 +295,7 @@ export default function PrototypeStudioPage() {
             </div>
           ) : (
             <>
-              <div className="flex-1 min-h-0">
+              <div className="flex-1 min-h-0 flex flex-col">
                 <PrototypePreview
                   html={active.html_content}
                   projectSlug={slug}
@@ -298,13 +304,14 @@ export default function PrototypeStudioPage() {
                   versionNo={active.version_no}
                   model={active.model}
                   loading={genBusy}
+                  thinking={thinkText}
                   error={error}
                   onRetry={() => generateOne(active.page_key)}
                   onViewportChange={setViewportHint}
                 />
               </div>
 
-              <div className="p-3 border-t space-y-2" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
+              <div className="p-3 border-t space-y-2 shrink-0" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
                 {genBusy && genStatus && (
                   <p className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }} role="status" aria-live="polite">
                     {genStatus}

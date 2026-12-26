@@ -379,7 +379,7 @@ export default function InspectorRail({
         className="sc-btn sc-btn-primary w-full"
       >
         {copyingPrompt ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} /> : copiedPrompt ? <Check className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
-        {copyingPrompt ? "Menyalin…" : copiedPrompt ? "Prompt Tersalin" : mode === "delta" ? "Copy Delta Prompt" : "Copy Agent Prompt"}
+        {copyingPrompt ? "Menyalin…" : copiedPrompt ? "Prompt Tersalin" : mode === "delta" ? "Copy Delta Prompt" : "Copy Agent Prompt (ringkas)"}
       </button>
     </aside>
   );

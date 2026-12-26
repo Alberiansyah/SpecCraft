@@ -4,7 +4,7 @@ import { projects, pagePrototypes } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
 import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { latestVersion } from "@/lib/generator";
-import { normalizeKind, prototypePrompt } from "@/lib/prompts";
+import { DESIGN_PRESETS, normalizeKind, prototypePrompt } from "@/lib/prompts";
 import { mergeUsage, pumpStream } from "@/lib/sse";
 import {
   FALLBACK_DESIGN_CONTEXT,
@@ -46,12 +46,22 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string; page
       ? db.select({ designMd: projects.designMd, name: projects.name }).from(projects).where(eq(projects.id, project.sourceProjectId)).get()
       : null;
   const designContext =
-    project.designMd?.trim() ||
-    parentProj?.designMd?.trim() ||
-    "";
+    kind === "new"
+      ? project.designMd?.trim() || ""
+      : parentProj?.designMd?.trim() || "";
+  const presetId = typeof project.meta?.designPreset === "string" ? project.meta.designPreset : "auto";
+  const presetObj = DESIGN_PRESETS.find((p) => p.id === presetId) ?? DESIGN_PRESETS[0];
   const designBlock = designContext
-    ? `DESIGN.md (sumber kebenaran visual — wajib diikuti):\n${designContext}`
-    : FALLBACK_DESIGN_CONTEXT;
+    ? `${kind === "new" ? "DESIGN.md" : `PARENT_DESIGN.md — referensi visual read-only dari ${parentProj?.name ?? "produk induk"}`} (sumber kebenaran visual — wajib diikuti; bila PRD menyebut gaya visual lain, blok ini yang menang):\n${designContext}`
+    : kind === "new"
+      ? [
+          `Arah visual pilihan user (${presetObj.label}) — sumber kebenaran visual, WAJIB diikuti dan menang atas deskripsi visual di PRD:`,
+          presetObj.guide,
+          presetObj.id !== "auto"
+            ? "DESIGN.md belum tersedia — turunkan token CSS :root, tipografi, spacing, radius, komponen, dan state yang konsisten dengan arah visual di atas. Jangan memakai palet biru/SaaS generik yang bertentangan."
+            : FALLBACK_DESIGN_CONTEXT,
+        ].join("\n")
+      : FALLBACK_DESIGN_CONTEXT;
 
   const previousHtml = prototype.htmlContent?.trim() ?? "";
   const isIteration = previousHtml.length > 0;

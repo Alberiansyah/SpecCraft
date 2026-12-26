@@ -107,8 +107,8 @@ export async function POST(req: NextRequest) {
       contractNote?: string;
       designPreset?: string;
       snapshotSummary?: string;
-      kind: "new" | "feature" | "change";
-    } = { kind: srcKind };
+      kind: "new";
+    } = { kind: "new" };
     if (typeof srcMeta.targetUser === "string") meta.targetUser = srcMeta.targetUser;
     if (typeof srcMeta.platform === "string") meta.platform = srcMeta.platform;
     if (adjustments) meta.notes = adjustments;
@@ -131,9 +131,12 @@ export async function POST(req: NextRequest) {
         sourceProjectId: src.id,
         // Non-null menandai proyek ini hasil Clone Pola (bukan turunan Delta biasa)
         cloneOptions: { structure: true, stack: true, apiPatterns: true, criteriaStyle: true },
-        designMd: src.designMd ?? null,
-        designMdModel: src.designMdModel ?? null,
-        designMdAt: src.designMdAt ?? null,
+        // Clone Pola selalu proyek greenfield ("new"), termasuk saat sumbernya PRD
+        // fitur/change. DESIGN.md milik sumber hanya disalin bila sumber memang
+        // proyek new yang sah; artefak lama pada proyek non-new diabaikan.
+        designMd: srcKind === "new" ? (src.designMd ?? null) : null,
+        designMdModel: srcKind === "new" ? (src.designMdModel ?? null) : null,
+        designMdAt: srcKind === "new" ? (src.designMdAt ?? null) : null,
         repoPath: src.repoPath ?? null,
         repoContextMd: src.repoContextMd ?? null,
         repoContextAt: src.repoContextAt ?? null,
@@ -143,8 +146,9 @@ export async function POST(req: NextRequest) {
       .run();
 
     try {
-      // Baseline v1 = salinan PRD terakhir sumber. Validasi struktur sesuai kind sumber
-      // (new → 15 section, feature → 11 section, change → 9 section), tanpa cek source_leakage
+      // Baseline v1 = salinan PRD terakhir sumber. Validasi struktur mengikuti kind
+      // sumber (new → 15 section, feature → 11 section, change → 9 section) karena
+      // konten yang disalin berasal dari struktur tersebut, tanpa cek source_leakage
       // karena isi PRD memang sengaja di-clone dari proyek sumber.
       const checks = validateByKind(srcLatest.contentMd, srcLanguage, srcKind);
       await saveVersion({

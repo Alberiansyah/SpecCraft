@@ -65,7 +65,7 @@ export default function StageStepperRail({
   onSelectCr: (id: string) => void;
   onNewCr: () => void;
 }) {
-  const steps: { id: WorkspaceStage; num: string; label: string; meta: string; done: boolean; icon: React.ReactNode }[] = [
+  const allSteps: { id: WorkspaceStage; num: string; label: string; meta: string; done: boolean; icon: React.ReactNode }[] = [
     {
       id: "context",
       num: "01",
@@ -107,6 +107,10 @@ export default function StageStepperRail({
       icon: <Palette className="w-3.5 h-3.5" strokeWidth={1.5} />,
     },
   ];
+
+  // Tahap DESIGN.md hanya wajib untuk proyek greenfield (new / clone).
+  // Feature/change memakai kontrak visual repo (AGENTS.md / DESIGN.md repo / komponen existing).
+  const steps = kind === "new" ? allSteps : allSteps.filter((s) => s.id !== "design");
 
   const riskDot = (level: string) =>
     level === "safe" ? "var(--safe-ink)" : level === "blocked" ? "var(--danger-ink)" : "var(--warn-ink)";

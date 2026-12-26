@@ -106,7 +106,18 @@ export default function SettingsPage() {
     setTesting(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/settings", { method: "POST" });
+      // Kirim nilai form saat ini supaya Test Koneksi menguji pilihan yang sedang
+      // terlihat di layar (model/effort/base URL/key), bukan setting lama di DB.
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base_url: baseUrl.trim(),
+          ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+          model: model.trim(),
+          reasoning_effort: effort,
+        }),
+      });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.ok === false) throw new Error(d.error ?? "Koneksi gagal");
       setMsg({ kind: "ok", text: `Koneksi berhasil (${d.model ?? model}).` });

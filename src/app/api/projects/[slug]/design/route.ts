@@ -4,7 +4,7 @@ import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { mergeUsage, pumpStream } from "@/lib/sse";
-import { designPrompt, normalizeKind } from "@/lib/prompts";
+import { designMdAllowed, designPrompt, normalizeKind } from "@/lib/prompts";
 import { latestVersion } from "@/lib/generator";
 import { validateDesignMd } from "@/lib/validate";
 
@@ -30,6 +30,17 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
   if (!project) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
 
+  const kind = normalizeKind(project.meta?.kind);
+  if (!designMdAllowed(kind)) {
+    return NextResponse.json(
+      {
+        error:
+          "DESIGN.md hanya untuk proyek greenfield (new / clone). Untuk proyek fitur/perubahan, kontrak visual mengikuti repo target: AGENTS.md / CLAUDE.md, DESIGN.md repo bila ada, dan komponen existing.",
+      },
+      { status: 400 }
+    );
+  }
+
   const latest = await latestVersion(project.id);
   if (!latest) {
     return NextResponse.json(
@@ -47,7 +58,6 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       .run();
   }
 
-  const kind = normalizeKind(project.meta?.kind);
   const parentProj = project.sourceProjectId
     ? db.select().from(projects).where(eq(projects.id, project.sourceProjectId)).get()
     : null;
@@ -220,6 +230,16 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
   if (!project) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
 
+  if (!designMdAllowed(normalizeKind(project.meta?.kind))) {
+    return NextResponse.json(
+      {
+        error:
+          "DESIGN.md hanya untuk proyek greenfield (new / clone). Kontrak visual proyek fitur/perubahan mengikuti repo target (AGENTS.md / DESIGN.md repo / komponen existing).",
+      },
+      { status: 400 }
+    );
+  }
+
   const body = await req.json().catch(() => ({}));
   const md = String(body.design_md ?? "").trim();
   if (!md) return NextResponse.json({ error: "design_md kosong" }, { status: 400 });
@@ -241,23 +261,33 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
 export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
   if (!project) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
+  const kind = normalizeKind(project.meta?.kind);
+  const designApplicable = designMdAllowed(kind);
+  const ownDesign = designApplicable ? project.designMd : null;
   if (new URL(req.url).searchParams.get("download") === "1") {
-    if (!project.designMd?.trim()) return NextResponse.json({ error: "DESIGN.md belum digenerate" }, { status: 404 });
-    return new Response(project.designMd, {
+    if (!ownDesign?.trim()) {
+      return NextResponse.json(
+        { error: designApplicable ? "DESIGN.md belum digenerate" : "DESIGN.md tidak berlaku untuk proyek fitur/perubahan — ikuti kontrak visual repo." },
+        { status: 404 }
+      );
+    }
+    return new Response(ownDesign, {
       headers: {
         "Content-Type": "text/markdown; charset=utf-8",
         "Content-Disposition": `attachment; filename="DESIGN-${project.slug}.md"`,
       },
     });
   }
-  const parentProj = project.sourceProjectId
-    ? db.select({ name: projects.name, designMd: projects.designMd }).from(projects).where(eq(projects.id, project.sourceProjectId)).get()
-    : null;
+  const parentProj =
+    project.sourceProjectId && !designApplicable
+      ? db.select({ name: projects.name, designMd: projects.designMd }).from(projects).where(eq(projects.id, project.sourceProjectId)).get()
+      : null;
   return NextResponse.json({
-    design_md: project.designMd,
-    model: project.designMdModel,
-    generated_at: project.designMdAt,
-    validations: project.designMd ? validateDesignMd(project.designMd) : [],
+    design_md: ownDesign,
+    model: designApplicable ? project.designMdModel : null,
+    generated_at: designApplicable ? project.designMdAt : null,
+    validations: ownDesign ? validateDesignMd(ownDesign) : [],
+    design_applicable: designApplicable,
     parent_design_available: Boolean(parentProj?.designMd?.trim()),
     parent_project_name: parentProj?.name ?? null,
   });

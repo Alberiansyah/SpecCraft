@@ -104,11 +104,16 @@ export default function WorkspacePage() {
   const [clarBusy, setClarBusy] = useState(false);
   const [clarSaving, setClarSaving] = useState(false);
   const [clarErr, setClarErr] = useState("");
+  const [clarThink, setClarThink] = useState("");
+  const [clarStatus, setClarStatus] = useState("");
+  const [clarView, setClarView] = useState<"questions" | "think">("questions");
+  const clarThinkRef = useRef<HTMLPreElement>(null);
 
   const [prdView, setPrdView] = useState<"preview" | "edit" | "split" | "versions" | "diff" | "think">("preview");
   const [streaming, setStreaming] = useState(false);
   const [thinkText, setThinkText] = useState("");
   const [streamStatus, setStreamStatus] = useState("");
+  const thinkRef = useRef<HTMLPreElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Diff
@@ -140,7 +145,13 @@ export default function WorkspacePage() {
   const [presetGalleryOpen, setPresetGalleryOpen] = useState(false);
   const [designBusy, setDesignBusy] = useState(false);
   const [designStatus, setDesignStatus] = useState("");
-  const [designView, setDesignView] = useState<"preview" | "edit">("preview");
+  const [designView, setDesignView] = useState<"preview" | "edit" | "think">("preview");
+  const [designThink, setDesignThink] = useState("");
+  const designThinkRef = useRef<HTMLPreElement>(null);
+  const [parentDesignInfo, setParentDesignInfo] = useState<{ available: boolean; name: string | null }>({
+    available: false,
+    name: null,
+  });
 
   // Pre-flight
   const [preflightBusy, setPreflightBusy] = useState(false);
@@ -160,6 +171,7 @@ export default function WorkspacePage() {
   const [newCrPrompt, setNewCrPrompt] = useState("");
   const [crStreaming, setCrStreaming] = useState(false);
   const [crBuffer, setCrBuffer] = useState("");
+  const [crThink, setCrThink] = useState("");
   const [crMerging, setCrMerging] = useState(false);
 
   // Toasts
@@ -171,6 +183,8 @@ export default function WorkspacePage() {
 
   const dirty = content !== savedContent;
   const isFinal = project?.status === "final";
+  const projectKind = normalizeKind(project?.meta?.kind);
+  const designApplicable = projectKind === "new";
 
   const loadAll = useCallback(async () => {
     try {
@@ -224,6 +238,10 @@ export default function WorkspacePage() {
       if (dRes.ok) {
         const dData = await dRes.json();
         setDesignMd(dData.design_md ?? "");
+        setParentDesignInfo({
+          available: Boolean(dData.parent_design_available),
+          name: typeof dData.parent_project_name === "string" ? dData.parent_project_name : null,
+        });
       }
       if (crRes.ok) {
         const crData = await crRes.json();
@@ -237,6 +255,19 @@ export default function WorkspacePage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Tab Thinking: auto-scroll ke token reasoning terbaru agar terlihat live.
+  useEffect(() => {
+    if (prdView === "think" && thinkRef.current) thinkRef.current.scrollTop = thinkRef.current.scrollHeight;
+  }, [thinkText, prdView]);
+  useEffect(() => {
+    if (designView === "think" && designThinkRef.current)
+      designThinkRef.current.scrollTop = designThinkRef.current.scrollHeight;
+  }, [designThink, designView]);
+  useEffect(() => {
+    if (clarView === "think" && clarThinkRef.current)
+      clarThinkRef.current.scrollTop = clarThinkRef.current.scrollHeight;
+  }, [clarThink, clarView]);
 
   // Autosave PRD manual edit
   useEffect(() => {
@@ -285,11 +316,15 @@ export default function WorkspacePage() {
     setThinkText("");
     setStreamStatus(`${label}…`);
     setStage("prd");
-    setPrdView("preview");
+    // Mulai dari tab Thinking supaya user langsung melihat model sedang bekerja
+    // (bukan sekadar spinner) selama fase reasoning sebelum token konten keluar.
+    setPrdView("think");
 
     const prevContent = content;
     let acc = "";
     let done = false;
+    let thinkLen = 0;
+    let contentAutoShown = false;
 
     try {
       const res = await fetch(url, {
@@ -317,9 +352,18 @@ export default function WorkspacePage() {
           if (!chunk.startsWith("data:")) continue;
           const ev = JSON.parse(chunk.slice(5).trim()) as Record<string, unknown>;
           if (ev.type === "thinking") {
-            setThinkText((t) => t + String(ev.text ?? ""));
+            const t = String(ev.text ?? "");
+            thinkLen += t.length;
+            setThinkText((prev) => prev + t);
+            setStreamStatus(`${label} · menalar… ${thinkLen.toLocaleString("id-ID")} kar`);
           } else if (ev.type === "content") {
             if (!acc) setContent("");
+            if (!contentAutoShown) {
+              contentAutoShown = true;
+              // Begitu dokumen mulai ditulis, pindah ke Preview hanya bila user
+              // masih di tab Thinking (pilihan tab manual user tidak ditimpa).
+              setPrdView((v) => (v === "think" ? "preview" : v));
+            }
             acc += String(ev.text ?? "");
             setContent(acc);
             setStreamStatus(`${label} · ${acc.split(/\s+/).length} kata`);
@@ -359,11 +403,61 @@ export default function WorkspacePage() {
     setStage("clarify");
     setClarErr("");
     setClarBusy(true);
+    setClarThink("");
+    setClarStatus("Menyambung ke model…");
+    setClarView("think");
     try {
       const res = await fetch(`/api/projects/${slug}/clarifications/generate`, { method: "POST" });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error ?? "Gagal menyusun klarifikasi");
-      const raw: Partial<ClarItem>[] = Array.isArray(d.items) ? d.items : Array.isArray(d.questions) ? d.questions : [];
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error ?? "Gagal menyusun klarifikasi");
+      }
+      let raw: Partial<ClarItem>[] = [];
+      const ct = res.headers.get("content-type") ?? "";
+      if (ct.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        let thinkLen = 0;
+        let contentLen = 0;
+        let streamErr = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf("\n\n")) >= 0) {
+            const chunk = buf.slice(0, idx).trim();
+            buf = buf.slice(idx + 2);
+            if (!chunk.startsWith("data:")) continue;
+            let ev: Record<string, unknown>;
+            try {
+              ev = JSON.parse(chunk.slice(5).trim()) as Record<string, unknown>;
+            } catch {
+              continue;
+            }
+            if (ev.type === "thinking") {
+              const t = String(ev.text ?? "");
+              thinkLen += t.length;
+              setClarThink((prev) => prev + t);
+              setClarStatus(`AI sedang menalar pertanyaan klarifikasi… ${thinkLen.toLocaleString("id-ID")} kar`);
+            } else if (ev.type === "content") {
+              contentLen += String(ev.text ?? "").length;
+              setClarStatus(`Menyusun pertanyaan klarifikasi… ${contentLen.toLocaleString("id-ID")} kar`);
+            } else if (ev.type === "warn") {
+              setClarStatus(String(ev.message ?? "Melanjutkan…"));
+            } else if (ev.type === "error") {
+              streamErr = String(ev.message ?? "Gagal menyusun klarifikasi");
+            } else if (ev.type === "done") {
+              raw = Array.isArray(ev.items) ? (ev.items as Partial<ClarItem>[]) : [];
+            }
+          }
+        }
+        if (streamErr) throw new Error(streamErr);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        raw = Array.isArray(d.items) ? d.items : Array.isArray(d.questions) ? d.questions : [];
+      }
       const items: ClarItem[] = raw
         .filter((x) => typeof x?.question === "string")
         .map((x) => ({
@@ -377,6 +471,7 @@ export default function WorkspacePage() {
       if (!items.length) throw new Error("Model tidak menghasilkan pertanyaan klarifikasi");
       setClarifications(items);
       setProject((p) => (p ? { ...p, status: "klarifikasi" } : p));
+      setClarView("questions");
       notify("ok", `${items.length} pertanyaan klarifikasi siap dijawab.`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Gagal menyusun klarifikasi";
@@ -384,6 +479,7 @@ export default function WorkspacePage() {
       notify("error", msg);
     } finally {
       setClarBusy(false);
+      setClarStatus("");
     }
   }
 
@@ -471,10 +567,14 @@ export default function WorkspacePage() {
     if (designBusy) return;
     setDesignBusy(true);
     setDesignStatus("Menyambung ke model…");
+    setDesignThink("");
+    setDesignView("think");
     const prev = designMd;
     let acc = "";
     let done = false;
     let streamErr = "";
+    let thinkLen = 0;
+    let contentAutoShown = false;
     try {
       const res = await fetch(`/api/projects/${slug}/design`, {
         method: "POST",
@@ -504,8 +604,15 @@ export default function WorkspacePage() {
             continue;
           }
           if (ev.type === "thinking") {
-            setDesignStatus("Model sedang menalar keputusan desain…");
+            const t = String(ev.text ?? "");
+            thinkLen += t.length;
+            setDesignThink((x) => x + t);
+            setDesignStatus(`Model sedang menalar keputusan desain… ${thinkLen.toLocaleString("id-ID")} kar`);
           } else if (ev.type === "content") {
+            if (!contentAutoShown) {
+              contentAutoShown = true;
+              setDesignView((v) => (v === "think" ? "preview" : v));
+            }
             acc += String(ev.text ?? "");
             setDesignMd(acc);
             setDesignStatus(`Menulis DESIGN.md… ${acc.split(/\s+/).filter(Boolean).length} kata`);
@@ -728,7 +835,7 @@ export default function WorkspacePage() {
     }
     try {
       await navigator.clipboard.writeText(txt);
-      notify("ok", "Agent Prompt disalin ke clipboard.");
+      notify("ok", "Agent Prompt ringkas disalin ke clipboard (merujuk file bundle + AGENTS.md repo).");
       return true;
     } catch {
       notify("error", "Clipboard tidak dapat diakses browser — salin manual dari halaman Export.");
@@ -771,6 +878,7 @@ export default function WorkspacePage() {
     abortRef.current = ctrl;
     setCrStreaming(true);
     setCrBuffer("");
+    setCrThink("");
     try {
       const res = await fetch(`/api/projects/${slug}/changes/${cr.id}/generate`, {
         method: "POST",
@@ -781,6 +889,7 @@ export default function WorkspacePage() {
       const dec = new TextDecoder();
       let buf = "";
       let acc = "";
+      let thinkAcc = "";
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -791,7 +900,10 @@ export default function WorkspacePage() {
           buf = buf.slice(i + 2);
           if (!line.startsWith("data:")) continue;
           const ev = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
-          if (ev.type === "content") {
+          if (ev.type === "thinking") {
+            thinkAcc += String(ev.text ?? "");
+            setCrThink(thinkAcc);
+          } else if (ev.type === "content") {
             acc += String(ev.text ?? "");
             setCrBuffer(acc.replace(/```delta-meta[\s\S]*$/i, ""));
           } else if (ev.type === "error") {
@@ -896,7 +1008,7 @@ export default function WorkspacePage() {
         run: () => openOpenQuestionsModal(),
       };
     }
-    if (!designMd.trim()) {
+    if (designApplicable && !designMd.trim()) {
       return {
         tone: "info" as const,
         message: "PRD siap — buat DESIGN.md anti-slop sebelum membuat HTML prototype",
@@ -916,13 +1028,13 @@ export default function WorkspacePage() {
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, content, clarifications.length, openQs.length, metrics?.qualityScore, designMd, slug]);
+  }, [project, content, clarifications.length, openQs.length, metrics?.qualityScore, designMd, designApplicable, slug]);
 
   const extraCommands: CommandAction[] = [
     { id: "cmd-gen", label: "Generate PRD", hint: "Streaming SSE", group: "Proyek", onSelect: () => runSse(`/api/projects/${slug}/generate`, { use_clarifications: true }, "Menulis PRD") },
     { id: "cmd-new-cr", label: "Tambah Change Request Delta (1→N)", group: "Delta", onSelect: () => setNewCrOpen(true) },
     { id: "cmd-preflight", label: "Jalankan Pre-Flight Contradiction Check", group: "Validasi", onSelect: runPreflight },
-    { id: "cmd-copy-prompt", label: "Copy Agent Prompt", group: "Export", onSelect: copyAgentPrompt },
+    { id: "cmd-copy-prompt", label: "Copy Agent Prompt (ringkas)", group: "Export", onSelect: copyAgentPrompt },
   ];
 
   if (loadError) {
@@ -1018,12 +1130,13 @@ export default function WorkspacePage() {
           clarAnswered={clarifications.filter((c) => c.answer?.trim()).length}
           hasPrd={Boolean(content.trim())}
           openQCount={openQs.length}
-          hasDesign={Boolean(designMd.trim())}
+          hasDesign={designApplicable && Boolean(designMd.trim())}
           protoCount={project.prototype_count}
           changes={changes}
           activeCrId={activeCrId}
           onSelectCr={(id) => {
             setActiveCrId(id);
+            setCrThink("");
             setStage("delta");
           }}
           onNewCr={() => setNewCrOpen(true)}
@@ -1036,6 +1149,7 @@ export default function WorkspacePage() {
               cr={activeCr}
               streaming={crStreaming}
               streamBuffer={crBuffer}
+              thinking={crThink}
               onGenerate={() => generateCr(activeCr)}
               onStop={() => abortRef.current?.abort()}
               onMerge={() => mergeCr(activeCr)}
@@ -1258,7 +1372,37 @@ export default function WorkspacePage() {
                 </div>
               )}
 
-              {clarBusy ? (
+              <div className="sc-seg self-start">
+                <button type="button" className={clarView === "questions" ? "on" : ""} onClick={() => setClarView("questions")}>
+                  Pertanyaan
+                </button>
+                <button type="button" className={clarView === "think" ? "on" : ""} onClick={() => setClarView("think")}>
+                  Thinking
+                </button>
+              </div>
+
+              {clarView === "think" ? (
+                <div className="sc-panel p-4 space-y-2" role="status" aria-live="polite">
+                  <div className="flex items-center gap-2 text-[12.5px]" style={{ color: "var(--ink-secondary)" }}>
+                    {clarBusy && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: "var(--accent-primary)" }} strokeWidth={1.75} />
+                    )}
+                    <span className="truncate">
+                      {clarBusy ? clarStatus || "Menyusun pertanyaan klarifikasi…" : "Riwayat reasoning generate pertanyaan klarifikasi"}
+                    </span>
+                  </div>
+                  <pre
+                    ref={clarThinkRef}
+                    className="font-mono text-[12px] leading-relaxed whitespace-pre-wrap max-h-[60vh] overflow-y-auto"
+                    style={{ color: clarThink ? "var(--ink-secondary)" : "var(--ink-muted)" }}
+                  >
+                    {clarThink ||
+                      (clarBusy
+                        ? "Menunggu token reasoning dari model…"
+                        : "Belum ada token reasoning. Tab ini menampilkan proses berpikir model selama menyusun pertanyaan klarifikasi.")}
+                  </pre>
+                </div>
+              ) : clarBusy ? (
                 <div className="sc-panel border-dashed p-8 text-center space-y-3" role="status" aria-live="polite">
                   <Loader2 className="w-5 h-5 mx-auto animate-spin" style={{ color: "var(--accent-primary)" }} strokeWidth={1.75} />
                   <p className="font-medium text-[14px]">AI sedang menyusun 5 pertanyaan klarifikasi…</p>
@@ -1400,6 +1544,45 @@ export default function WorkspacePage() {
               </div>
             </div>
           ) : stage === "design" ? (
+            !designApplicable ? (
+              <div className="flex-1 overflow-y-auto px-6 lg:px-8 py-7 max-w-3xl mx-auto w-full space-y-5">
+                <div>
+                  <p className="font-mono text-[11px] uppercase tracking-wider mb-1" style={{ color: "var(--ink-muted)" }}>
+                    Stage 05 · Kontrak Visual
+                  </p>
+                  <h1 className="font-serif text-[26px] font-medium">Kontrak Visual Repo Existing</h1>
+                </div>
+                <div className="sc-panel p-5 space-y-3">
+                  <p className="text-[13.5px] leading-relaxed" style={{ color: "var(--ink-primary)" }}>
+                    Proyek ini berjenis{" "}
+                    <strong>{projectKind === "feature" ? "fitur baru (feature)" : "perubahan (change)"}</strong> di atas aplikasi yang
+                    sudah ada. Kontrak visual mengikuti repo target: <code>AGENTS.md</code> / <code>CLAUDE.md</code>,{" "}
+                    <code>DESIGN.md</code> di repo (bila ada), dan token/komponen existing.
+                  </p>
+                  <p className="text-[13px] leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+                    DESIGN.md baru tidak digenerate untuk jenis proyek ini agar tidak bentrok dengan kontrak repo. Prompt Agent
+                    (mode ringkas) dan bundle ZIP otomatis merujuk <code>AGENTS.md</code> repo + file bundle di{" "}
+                    <code>docs/spec/</code>.
+                  </p>
+                  {parentDesignInfo.available && (
+                    <p className="text-[12.5px] p-3 rounded-tag border" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-default)", color: "var(--ink-secondary)" }}>
+                      Produk induk{parentDesignInfo.name ? ` (${parentDesignInfo.name})` : ""} punya DESIGN.md — disertakan di
+                      bundle sebagai <code>PARENT_DESIGN.md</code> (referensi visual read-only), bukan sebagai DESIGN.md baru.
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Link href={`/projects/${slug}/export`} className="sc-btn sc-btn-primary !py-1.5 text-[12.5px]">
+                      Export &amp; Agent Prompt
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </Link>
+                    <Link href={`/projects/${slug}/prototype`} className="sc-btn !py-1.5 text-[12.5px]">
+                      Buka Prototype Studio
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="flex-1 flex flex-col min-w-0">
               <div className="px-5 py-3 border-b flex flex-wrap items-center gap-2" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
                 <button
@@ -1428,6 +1611,7 @@ export default function WorkspacePage() {
                 <div className="sc-seg ml-auto">
                   <button type="button" className={designView === "preview" ? "on" : ""} onClick={() => setDesignView("preview")}>Preview</button>
                   <button type="button" className={designView === "edit" ? "on" : ""} onClick={() => setDesignView("edit")}>Edit</button>
+                  <button type="button" className={designView === "think" ? "on" : ""} onClick={() => setDesignView("think")}>Thinking</button>
                 </div>
               </div>
               {designBusy && (
@@ -1444,11 +1628,23 @@ export default function WorkspacePage() {
               <div className="flex-1 overflow-y-auto">
                 {designView === "preview" ? (
                   <MarkdownPreview content={designMd} streaming={designBusy} emptyMessage="Belum ada DESIGN.md — pilih preset arah visual lalu klik Generate DESIGN.md." />
-                ) : (
+                ) : designView === "edit" ? (
                   <textarea value={designMd} onChange={(e) => setDesignMd(e.target.value)} className="w-full h-full min-h-[70vh] p-6 bg-transparent font-mono text-[12.5px] leading-relaxed outline-none resize-none" />
+                ) : (
+                  <pre
+                    ref={designThinkRef}
+                    className="p-6 font-mono text-[12px] leading-relaxed whitespace-pre-wrap"
+                    style={{ color: "var(--ink-secondary)" }}
+                  >
+                    {designThink ||
+                      (designBusy
+                        ? "Menunggu token reasoning dari model…"
+                        : "Belum ada token reasoning. Tab ini menampilkan proses berpikir model selama generate DESIGN.md.")}
+                  </pre>
                 )}
               </div>
             </div>
+            )
           ) : (
             /* STAGE 03: PRD & DIFF */
             <div className="flex-1 flex flex-col min-w-0">
@@ -1581,8 +1777,15 @@ export default function WorkspacePage() {
                     )}
                   </div>
                 ) : (
-                  <pre className="p-6 font-mono text-[12px] leading-relaxed whitespace-pre-wrap" style={{ color: "var(--ink-secondary)" }}>
-                    {thinkText || "Model reasoning akan tampil di sini selama proses streaming berlangsung."}
+                  <pre
+                    ref={thinkRef}
+                    className="p-6 font-mono text-[12px] leading-relaxed whitespace-pre-wrap"
+                    style={{ color: "var(--ink-secondary)" }}
+                  >
+                    {thinkText ||
+                      (streaming
+                        ? `Menunggu token reasoning dari model… (${streamStatus || "memproses"})`
+                        : "Model reasoning akan tampil di sini selama proses streaming berlangsung.")}
                   </pre>
                 )}
               </div>

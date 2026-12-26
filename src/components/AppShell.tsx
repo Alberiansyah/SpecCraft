@@ -61,7 +61,7 @@ export function TopNav({
   return (
     <>
       <header
-        className="sticky top-0 z-30 h-12 flex items-center px-4 sm:px-6 border-b no-print"
+        className="sticky top-0 z-30 h-12 shrink-0 flex items-center px-4 sm:px-6 border-b no-print"
         style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}
       >
         <div className="flex items-center gap-6 min-w-0 flex-1">

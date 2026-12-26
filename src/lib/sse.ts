@@ -38,7 +38,11 @@ export async function pumpStream(
         const json = JSON.parse(payload);
         if (json.usage) usage = json.usage;
         const delta = json.choices?.[0]?.delta;
-        if (delta?.reasoning_content) onThinking?.(delta.reasoning_content);
+        // Provider OpenAI-compatible berbeda penamaan field reasoning: sebagian
+        // memakai reasoning_content (DeepSeek/GLM), sebagian reasoning/thinking.
+        // Semua diteruskan ke tab Thinking supaya user bisa memantau model bekerja.
+        const think = delta?.reasoning_content || delta?.reasoning || delta?.thinking;
+        if (typeof think === "string" && think) onThinking?.(think);
         if (delta?.content) {
           content += delta.content;
           onDelta(delta.content);

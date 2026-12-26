@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
-import { agentPrompt, normalizeKind } from "@/lib/prompts";
+import { agentPrompt, designMdAllowed, normalizeKind } from "@/lib/prompts";
 import { latestVersion } from "@/lib/generator";
 import { eq } from "drizzle-orm";
 
 /**
- * Prompt implementasi siap-copy untuk agentic coding AI:
- * aturan anti-slop + DESIGN.md (proyek ini atau fallback induk) + PRD terbaru.
+ * Prompt implementasi siap-copy untuk agentic coding AI.
+ * Default: mode RINGKAS — tidak meng-embed PRD/design; merujuk file bundle SpecCraft
+ * (docs/spec/PRD.md, tasks.md, dst.) + AGENTS.md di repo target.
+ * `?embed=1` (atau `?mode=full`): mode LENGKAP — embed PRD (+ DESIGN.md hanya untuk proyek baru)
+ * untuk agent chat tanpa akses file.
  * Komposisi murni — tidak memanggil LLM.
  */
 export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
@@ -26,17 +29,19 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
       : null;
 
   const url = new URL(req.url);
-  const embed = url.searchParams.get("embed") !== "0";
+  const embed = url.searchParams.get("mode") === "full" || url.searchParams.get("embed") === "1";
+  const ownDesign = designMdAllowed(kind) ? project.designMd : null;
   const prompt = agentPrompt({
     prd: latest.contentMd,
-    designMd: project.designMd,
+    designMd: ownDesign,
     parentDesignMd: parentProj?.designMd ?? null,
     parentProjectName: parentProj?.name ?? null,
     kind,
     projectName: project.name,
     stackHint: url.searchParams.get("stack_hint") ?? project.meta?.platform ?? null,
     embed,
-    prdFile: url.searchParams.get("prd_file") ?? "docs/PRD.md",
+    prdFile: url.searchParams.get("prd_file") ?? undefined,
+    bundleDir: url.searchParams.get("bundle_dir") ?? undefined,
   });
 
   if (url.searchParams.get("mode") === "raw") {
@@ -50,9 +55,11 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
 
   return NextResponse.json({
     prompt,
-    has_design_md: Boolean(project.designMd || parentProj?.designMd),
-    inherited_design: !project.designMd && Boolean(parentProj?.designMd),
-    prd_version: latest.versionNo,
+    mode: embed ? "full" : "compact",
     char_count: prompt.length,
+    has_design_md: Boolean(ownDesign?.trim()),
+    inherited_design: kind === "new" && !ownDesign?.trim() && Boolean(parentProj?.designMd?.trim()),
+    parent_design_available: Boolean(parentProj?.designMd?.trim()),
+    prd_version: latest.versionNo,
   });
 }
