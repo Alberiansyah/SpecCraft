@@ -13,6 +13,7 @@ export const projects = sqliteTable("projects", {
     contractNote?: string;
     kind?: "new" | "feature" | "change";
     designPreset?: string;
+    designNotes?: string;
     templateId?: string;
     snapshotSummary?: string;
   }>().default({}),

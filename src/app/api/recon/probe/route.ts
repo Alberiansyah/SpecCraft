@@ -67,7 +67,16 @@ export async function POST(req: NextRequest) {
 
     if (rootEntries.includes("package.json")) {
       try {
-        const pkg = JSON.parse(await fs.readFile(path.join(raw, "package.json"), "utf8")) as {
+        const realRoot = await fs.realpath(raw);
+        const realPkg = await fs.realpath(path.join(realRoot, "package.json"));
+        const rootWithSep = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+        const inside =
+          process.platform === "win32"
+            ? realPkg.toLowerCase().startsWith(rootWithSep.toLowerCase())
+            : realPkg.startsWith(rootWithSep);
+        const pkgStat = inside ? await fs.stat(realPkg) : null;
+        if (!pkgStat || !pkgStat.isFile() || pkgStat.size > 1_000_000) throw new Error("skip package.json");
+        const pkg = JSON.parse(await fs.readFile(realPkg, "utf8")) as {
           dependencies?: Record<string, string>;
           devDependencies?: Record<string, string>;
         };

@@ -1,32 +1,11 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, Eye, EyeOff, Sparkles } from "lucide-react";
+import { memo, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Eye, EyeOff, Search, Sparkles, X } from "lucide-react";
 import { DESIGN_PRESETS, DESIGN_PRESET_CATEGORIES, type DesignPresetCategory } from "@/lib/prompts";
-
-const SERIF = "var(--font-serif), Georgia, serif";
-const SANS = "var(--font-sans), ui-sans-serif, system-ui, sans-serif";
-const MONO = "var(--font-mono), ui-monospace, Consolas, monospace";
-
-function Frame({
-  bg,
-  children,
-  style,
-}: {
-  bg: string;
-  children: ReactNode;
-  style?: CSSProperties;
-}) {
-  return (
-    <div
-      aria-hidden
-      className="relative w-full h-[124px] overflow-hidden select-none pointer-events-none"
-      style={{ background: bg, fontFamily: SANS, ...style }}
-    >
-      {children}
-    </div>
-  );
-}
+import { Frame, MONO, SERIF } from "./DesignPresetFrame";
+import { renderExtraPresetPreview } from "./DesignPresetPreviewsExtra";
+import { renderPack2PresetPreview } from "./DesignPresetPreviewsPack2";
 
 function AutoPreview() {
   return (
@@ -707,7 +686,7 @@ function RetroPaperPreview() {
 }
 
 /** Pratinjau mini-UI live untuk setiap arah visual DESIGN.md. */
-export function PresetPreview({ id }: { id: string }) {
+export const PresetPreview = memo(function PresetPreview({ id }: { id: string }) {
   switch (id) {
     case "crisp-minimal":
       return <CrispMinimalPreview />;
@@ -743,13 +722,16 @@ export function PresetPreview({ id }: { id: string }) {
       return <ObsidianProPreview />;
     case "terminal-mono":
       return <TerminalMonoPreview />;
-    default:
+    default: {
+      const extra = renderExtraPresetPreview(id) ?? renderPack2PresetPreview(id);
+      if (extra) return extra;
       return <AutoPreview />;
+    }
   }
-}
+});
 
-/** Galeri kartu berisi pratinjau nyata tiap arah visual — mendukung mode sembunyikan/tampilkan & filter kategori. */
-export function DesignPresetGallery({
+/** Galeri kartu berisi pratinjau nyata tiap arah visual — mendukung mode sembunyikan/tampilkan, filter kategori & pencarian. */
+export const DesignPresetGallery = memo(function DesignPresetGallery({
   value,
   onChange,
   collapsible = false,
@@ -762,24 +744,39 @@ export function DesignPresetGallery({
 }) {
   const [open, setOpen] = useState(collapsible ? defaultOpen : true);
   const [category, setCategory] = useState<"all" | DesignPresetCategory>("all");
+  const [tone, setTone] = useState<"all" | "light" | "dark">("all");
+  const [query, setQuery] = useState("");
 
   const activePreset = useMemo(
     () => DESIGN_PRESETS.find((p) => p.id === value) ?? DESIGN_PRESETS[0],
     [value]
   );
 
+  const normalizedQuery = query.trim().toLowerCase();
+
   const filtered = useMemo(() => {
-    if (category === "all") return DESIGN_PRESETS;
-    return DESIGN_PRESETS.filter((p) => p.category === category);
-  }, [category]);
+    return DESIGN_PRESETS.filter((p) => {
+      if (category !== "all" && p.category !== category) return false;
+      if (tone !== "all" && p.tone !== tone) return false;
+      if (!normalizedQuery) return true;
+      return (
+        p.label.toLowerCase().includes(normalizedQuery) ||
+        p.shortLabel.toLowerCase().includes(normalizedQuery) ||
+        p.desc.toLowerCase().includes(normalizedQuery) ||
+        p.id.toLowerCase().includes(normalizedQuery) ||
+        p.guide.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [category, tone, normalizedQuery]);
 
   const counts = useMemo(() => {
-    const map: Record<string, number> = { all: DESIGN_PRESETS.length };
-    for (const p of DESIGN_PRESETS) {
+    const base = tone === "all" ? DESIGN_PRESETS : DESIGN_PRESETS.filter((p) => p.tone === tone);
+    const map: Record<string, number> = { all: base.length };
+    for (const p of base) {
       map[p.category] = (map[p.category] ?? 0) + 1;
     }
     return map;
-  }, []);
+  }, [tone]);
 
   return (
     <div className="space-y-3">
@@ -850,6 +847,62 @@ export function DesignPresetGallery({
 
       {open && (
         <div className="space-y-2.5">
+          {/* Search Input + Tone Filter + Counter */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search
+                className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                strokeWidth={1.5}
+                style={{ color: "var(--ink-muted)" }}
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={`Cari ${DESIGN_PRESETS.length} arah visual (mis. glass, mobile, ai, retro, fintech)…`}
+                aria-label="Cari template arah visual DESIGN.md"
+                className="w-full h-8 pl-8 pr-7 rounded-tag text-[12px] outline-none transition-colors"
+                style={{
+                  background: "var(--bg-surface)",
+                  border: "1px solid var(--border-default)",
+                  color: "var(--ink-primary)",
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded hover:opacity-80"
+                  style={{ color: "var(--ink-muted)" }}
+                >
+                  <X className="w-3 h-3" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+            <div className="sc-seg shrink-0" role="group" aria-label="Filter tema terang atau gelap">
+              {([
+                ["all", "Semua"],
+                ["light", "Terang"],
+                ["dark", "Gelap"],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={tone === id ? "on" : ""}
+                  onClick={() => setTone(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {(normalizedQuery || category !== "all" || tone !== "all") && (
+              <span className="font-mono text-[11px] shrink-0" style={{ color: "var(--ink-muted)" }}>
+                Menampilkan {filtered.length} / {DESIGN_PRESETS.length}
+              </span>
+            )}
+          </div>
+
           {/* Category Filter Pills */}
           <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter kategori arah visual">
             {DESIGN_PRESET_CATEGORIES.map((cat) => {
@@ -881,65 +934,107 @@ export function DesignPresetGallery({
             })}
           </div>
 
-          <div
-            role="radiogroup"
-            aria-label="Pilih arah visual DESIGN.md"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
-          >
-            {filtered.map((p) => {
-              const selected = value === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => onChange(p.id)}
-                  className="text-left rounded-panel p-2.5 transition-colors flex flex-col gap-2"
-                  style={{
-                    background: "var(--bg-surface)",
-                    border: `1px solid ${selected ? "var(--accent-primary)" : "var(--border-default)"}`,
-                    boxShadow: selected ? "0 0 0 2px var(--accent-soft)" : "none",
-                  }}
-                >
-                  <div
-                    className="relative rounded-[6px] overflow-hidden"
-                    style={{ border: "1px solid var(--border-subtle)" }}
+          {filtered.length === 0 ? (
+            <div
+              className="rounded-panel p-6 text-center space-y-2"
+              style={{
+                background: "var(--bg-subtle)",
+                border: "1px dashed var(--border-strong)",
+              }}
+            >
+              <p className="text-[12.5px] font-medium" style={{ color: "var(--ink-primary)" }}>
+                {query
+                  ? `Tidak ada template yang cocok dengan pencarian “${query}”.`
+                  : "Tidak ada template untuk kombinasi kategori & tema ini."}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {query && (
+                  <button type="button" onClick={() => setQuery("")} className="sc-btn !py-1 !px-2.5 text-[11.5px]">
+                    Hapus pencarian
+                  </button>
+                )}
+                {tone !== "all" && (
+                  <button type="button" onClick={() => setTone("all")} className="sc-btn !py-1 !px-2.5 text-[11.5px]">
+                    Reset tema
+                  </button>
+                )}
+                {category !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategory("all");
+                      setTone("all");
+                    }}
+                    className="sc-btn !py-1 !px-2.5 text-[11.5px]"
                   >
-                    <PresetPreview id={p.id} />
-                    {selected && (
-                      <span
-                        className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 h-5 rounded-full font-mono text-[9.5px] font-semibold"
-                        style={{ background: "var(--accent-primary)", color: "var(--on-accent)" }}
+                    Tampilkan semua ({DESIGN_PRESETS.length})
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className={collapsible ? "max-h-[540px] overflow-y-auto pr-1" : undefined}>
+              <div
+                role="radiogroup"
+                aria-label="Pilih arah visual DESIGN.md"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
+              >
+                {filtered.map((p) => {
+                  const selected = value === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => onChange(p.id)}
+                      className="text-left rounded-panel p-2.5 transition-colors flex flex-col gap-2"
+                      style={{
+                        background: "var(--bg-surface)",
+                        border: `1px solid ${selected ? "var(--accent-primary)" : "var(--border-default)"}`,
+                        boxShadow: selected ? "0 0 0 2px var(--accent-soft)" : "none",
+                      }}
+                    >
+                      <div
+                        className="relative rounded-[6px] overflow-hidden"
+                        style={{ border: "1px solid var(--border-subtle)" }}
                       >
-                        <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
-                        Dipilih
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12.5px] font-medium leading-snug truncate">{p.label}</span>
-                      <span className="flex items-center shrink-0 gap-0.5" aria-hidden>
-                        {p.swatches.map((hex, i) => (
-                          <i
-                            key={`${hex}-${i}`}
-                            className="block w-2.5 h-2.5 rounded-full"
-                            style={{ background: hex, border: "1px solid rgba(0,0,0,0.14)" }}
-                          />
-                        ))}
-                      </span>
-                    </div>
-                    <p className="text-[11.5px] mt-0.5 leading-snug line-clamp-2" style={{ color: "var(--ink-muted)" }}>
-                      {p.desc}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                        <PresetPreview id={p.id} />
+                        {selected && (
+                          <span
+                            className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 h-5 rounded-full font-mono text-[9.5px] font-semibold"
+                            style={{ background: "var(--accent-primary)", color: "var(--on-accent)" }}
+                          >
+                            <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                            Dipilih
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12.5px] font-medium leading-snug truncate">{p.label}</span>
+                          <span className="flex items-center shrink-0 gap-0.5" aria-hidden>
+                            {p.swatches.map((hex, i) => (
+                              <i
+                                key={`${hex}-${i}`}
+                                className="block w-2.5 h-2.5 rounded-full"
+                                style={{ background: hex, border: "1px solid rgba(0,0,0,0.14)" }}
+                              />
+                            ))}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] mt-0.5 leading-snug line-clamp-2" style={{ color: "var(--ink-muted)" }}>
+                          {p.desc}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
-}
+});

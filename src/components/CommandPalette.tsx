@@ -27,6 +27,7 @@ export default function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const actions = useMemo<CommandAction[]>(() => {
     const base: CommandAction[] = [
@@ -57,6 +58,16 @@ export default function CommandPalette({
   }, [open]);
 
   useEffect(() => {
+    setActiveIdx((i) => (filtered.length === 0 ? 0 : Math.min(i, filtered.length - 1)));
+  }, [filtered.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${activeIdx}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIdx]);
+
+  useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -64,9 +75,11 @@ export default function CommandPalette({
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
+        if (filtered.length === 0) return;
         setActiveIdx((i) => Math.min(filtered.length - 1, i + 1));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
+        if (filtered.length === 0) return;
         setActiveIdx((i) => Math.max(0, i - 1));
       } else if (e.key === "Enter" && filtered[activeIdx]) {
         e.preventDefault();
@@ -91,7 +104,7 @@ export default function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4"
+      className="fixed inset-0 z-[70] flex items-start justify-center pt-[14vh] px-4"
       style={{ background: "rgba(23, 22, 20, 0.35)" }}
       onClick={onClose}
       role="dialog"
@@ -116,13 +129,13 @@ export default function CommandPalette({
               setQuery(e.target.value);
               setActiveIdx(0);
             }}
-            placeholder="Ketik perintah, lompat section, atau ganti mode…"
+            placeholder="Ketik perintah atau ganti halaman…"
             className="flex-1 bg-transparent text-[13.5px] outline-none"
             style={{ color: "var(--ink-primary)" }}
           />
           <span className="sc-tag !text-[10px]">ESC</span>
         </div>
-        <div className="max-h-72 overflow-y-auto py-1.5">
+        <div ref={listRef} className="max-h-72 overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
             <p className="px-4 py-6 text-center text-[13px]" style={{ color: "var(--ink-muted)" }}>
               Tidak ada perintah yang cocok.
@@ -131,6 +144,7 @@ export default function CommandPalette({
             filtered.map((a, idx) => (
               <button
                 key={a.id}
+                data-cmd-idx={idx}
                 type="button"
                 onMouseEnter={() => setActiveIdx(idx)}
                 onClick={() => {

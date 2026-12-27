@@ -6,7 +6,7 @@ import {
   changeImpactedFiles,
   changeOpenQuestions,
 } from "@/lib/db/schema";
-import { eq, and } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { latestVersion } from "@/lib/generator";
 import { pumpStream } from "@/lib/sse";
@@ -127,8 +127,9 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
             .map((q) => q.question.trim().toLowerCase())
         );
 
-        db.transaction((tx) => {
-          tx.update(changeRequests)
+        const txOutcome = db.transaction((tx) => {
+          const upd = tx
+            .update(changeRequests)
             .set({
               currentBehavior: parsed.meta.currentBehavior,
               deltaPrdMarkdown: parsed.markdown,
@@ -140,8 +141,9 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
               model: cfg.model,
               updatedAt: Date.now(),
             })
-            .where(eq(changeRequests.id, cr.id))
+            .where(and(eq(changeRequests.id, cr.id), ne(changeRequests.status, "merged_to_baseline")))
             .run();
+          if (upd.changes === 0) return "merged" as const;
 
           tx.delete(changeImpactedFiles).where(eq(changeImpactedFiles.changeRequestId, cr.id)).run();
           for (const f of parsed.meta.impactedFiles) {
@@ -150,9 +152,15 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
               .run();
           }
 
-          // Pertahankan pertanyaan yang sudah dijawab / resolved; ganti hanya yang belum selesai
+          // Pertahankan pertanyaan yang sudah dijawab / resolved; ganti hanya yang belum dijawab & belum resolved
           tx.delete(changeOpenQuestions)
-            .where(and(eq(changeOpenQuestions.changeRequestId, cr.id), eq(changeOpenQuestions.isResolved, 0)))
+            .where(
+              and(
+                eq(changeOpenQuestions.changeRequestId, cr.id),
+                eq(changeOpenQuestions.isResolved, 0),
+                sql`trim(coalesce(${changeOpenQuestions.answer}, '')) = ''`
+              )
+            )
             .run();
           for (const q of parsed.meta.openQuestions) {
             if (resolvedSet.has(q.trim().toLowerCase())) continue;
@@ -160,7 +168,13 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
               .values({ id: uuid(), changeRequestId: cr.id, question: q, ownerName: "", answer: "", isResolved: 0 })
               .run();
           }
+          return "ok" as const;
         });
+
+        if (txOutcome === "merged") {
+          send({ type: "error", message: `${cr.crCode} sudah digabung ke Master PRD saat generate berlangsung — hasil baru dibatalkan.` });
+          return;
+        }
 
         send({
           type: "done",

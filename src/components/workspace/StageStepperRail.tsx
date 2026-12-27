@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import Link from "next/link";
 import {
   FileText,
@@ -26,7 +27,7 @@ export interface ChangeRequestSummary {
   status: string;
 }
 
-export default function StageStepperRail({
+const StageStepperRail = memo(function StageStepperRail({
   slug,
   projectName,
   kind,
@@ -101,16 +102,22 @@ export default function StageStepperRail({
     {
       id: "design",
       num: "05",
-      label: "DESIGN.md & UI",
-      meta: hasDesign ? (protoCount > 0 ? `${protoCount} hal` : "Token OK") : "Belum ada",
-      done: hasDesign,
+      label: kind === "new" ? "DESIGN.md & UI" : "Kontrak Visual",
+      meta:
+        kind === "new"
+          ? hasDesign
+            ? protoCount > 0
+              ? `${protoCount} hal`
+              : "Token OK"
+            : "Belum ada"
+          : "Repo",
+      done: kind === "new" ? hasDesign : true,
       icon: <Palette className="w-3.5 h-3.5" strokeWidth={1.5} />,
     },
   ];
 
-  // Tahap DESIGN.md hanya wajib untuk proyek greenfield (new / clone).
-  // Feature/change memakai kontrak visual repo (AGENTS.md / DESIGN.md repo / komponen existing).
-  const steps = kind === "new" ? allSteps : allSteps.filter((s) => s.id !== "design");
+  // Tahap 05 tetap tampil untuk feature/change agar panel Kontrak Visual Repo / PARENT_DESIGN.md bisa diakses.
+  const steps = allSteps;
 
   const riskDot = (level: string) =>
     level === "safe" ? "var(--safe-ink)" : level === "blocked" ? "var(--danger-ink)" : "var(--warn-ink)";
@@ -259,4 +266,6 @@ export default function StageStepperRail({
       </nav>
     </aside>
   );
-}
+});
+
+export default StageStepperRail;

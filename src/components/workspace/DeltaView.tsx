@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { GitMerge, Play, Trash2, CheckCircle2, Square } from "lucide-react";
 import MarkdownPreview from "@/components/MarkdownPreview";
 import { RiskStamp } from "@/components/RiskStamp";
@@ -50,13 +50,16 @@ export default function DeltaView({
   const wasStreaming = useRef(false);
   const contentSwitched = useRef(false);
   const thinkRef = useRef<HTMLPreElement>(null);
-  const rawContent = streaming ? streamBuffer : cr.delta_prd_markdown;
+  const isMerged = cr.status === "merged_to_baseline";
+  const deferredBuffer = useDeferredValue(streamBuffer);
+  const rawContent = streaming ? deferredBuffer : cr.delta_prd_markdown;
   // Sembunyikan blok metadata mentah ```delta-meta saat streaming preview agar tampilan tetap bersih
   const content =
     streaming && view === "preview"
       ? rawContent.replace(/```delta-meta[\s\S]*$/i, "").trimEnd()
       : rawContent;
   const unresolvedCount = cr.open_questions.filter((q) => !q.is_resolved).length;
+  const hasAnsweredQuestions = cr.open_questions.some((q) => (q.answer ?? "").trim().length > 0);
 
   useEffect(() => {
     const next: Record<string, string> = {};
@@ -114,7 +117,13 @@ export default function DeltaView({
               Hentikan
             </button>
           ) : (
-            <button type="button" onClick={onGenerate} className="sc-btn sc-btn-info !py-1.5 text-[12.5px]">
+            <button
+              type="button"
+              onClick={onGenerate}
+              disabled={isMerged}
+              className="sc-btn sc-btn-info !py-1.5 text-[12.5px]"
+              title={isMerged ? "CR sudah digabung ke Master PRD dan terkunci" : undefined}
+            >
               <Play className="w-3.5 h-3.5" strokeWidth={1.75} />
               {cr.delta_prd_markdown ? "Generate Ulang Delta PRD" : "Generate Delta PRD"}
             </button>
@@ -148,10 +157,12 @@ export default function DeltaView({
 
           <button
             type="button"
-            onClick={onDelete}
-            disabled={streaming}
+            onClick={() => {
+              if (window.confirm(`Hapus ${cr.cr_code} — "${cr.title}" secara permanen?`)) onDelete();
+            }}
+            disabled={streaming || isMerged}
             className="sc-btn sc-btn-ghost !p-1.5"
-            title="Hapus Change Request"
+            title={isMerged ? "CR yang sudah digabung tidak bisa dihapus" : "Hapus Change Request"}
             aria-label="Hapus Change Request"
           >
             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -162,9 +173,21 @@ export default function DeltaView({
       {/* Open questions inline tracker */}
       {cr.open_questions.length > 0 && (
         <div className="px-6 py-3.5 border-b space-y-2" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-default)" }}>
-          <p className="font-mono text-[10.5px] uppercase tracking-wider" style={{ color: unresolvedCount > 0 ? "var(--warn-ink)" : "var(--safe-ink)" }}>
-            Pertanyaan Terbuka Delta ({unresolvedCount} belum selesai)
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-mono text-[10.5px] uppercase tracking-wider" style={{ color: unresolvedCount > 0 ? "var(--warn-ink)" : "var(--safe-ink)" }}>
+              Pertanyaan Terbuka Delta ({unresolvedCount} belum selesai)
+            </p>
+            {!isMerged && !streaming && hasAnsweredQuestions && (
+              <button
+                type="button"
+                onClick={onGenerate}
+                className="sc-btn sc-btn-info !py-0.5 !px-2 text-[11px]"
+              >
+                <Play className="w-2.5 h-2.5" strokeWidth={2} />
+                Terapkan Jawaban &amp; Generate Ulang
+              </button>
+            )}
+          </div>
           <div className="space-y-2">
             {cr.open_questions.map((q) => {
               const draft = answerDrafts[q.id] ?? "";

@@ -4,6 +4,7 @@ import path from "node:path";
 import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
 import { isSensitiveFile, resolveRepoPath } from "@/lib/recon";
+import { redactSecrets } from "@/lib/snapshot";
 import { eq } from "drizzle-orm";
 
 /**
@@ -27,8 +28,14 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const clientFiles = Array.isArray(body.files) ? body.files : null;
   if (clientFiles) {
     const valid: { file: string; content: string }[] = clientFiles
-      .filter((f: { name?: unknown; content?: unknown }) => typeof f?.name === "string" && typeof f?.content === "string" && (f.content as string).length <= MAX_FILE)
-      .map((f: { name: string; content: string }) => ({ file: f.name, content: f.content }));
+      .filter(
+        (f: { name?: unknown; content?: unknown }) =>
+          typeof f?.name === "string" &&
+          typeof f?.content === "string" &&
+          !isSensitiveFile(f.name) &&
+          (f.content as string).length <= MAX_FILE
+      )
+      .map((f: { name: string; content: string }) => ({ file: f.name, content: redactSecrets(f.content) }));
     const picked: { file: string; content: string }[] = [];
     for (const f of valid) {
       if (picked.some((p) => p.file === f.file)) continue;
@@ -39,7 +46,10 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     }
     if (!picked.length) return NextResponse.json({ error: "Tidak ada file kontrak terbaca dari folder" }, { status: 404 });
     const note = picked.map((p) => `--- Sumber: ${p.file} ---\n\n${p.content}`).join("\n\n");
-    db.update(projects).set({ meta: { ...(project.meta ?? {}), contractNote: note }, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+    db.transaction((tx) => {
+      const fresh = tx.select({ meta: projects.meta }).from(projects).where(eq(projects.id, project.id)).get();
+      tx.update(projects).set({ meta: { ...(fresh?.meta ?? {}), contractNote: note }, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+    });
     return NextResponse.json({ files: picked.map((p) => p.file), chars: note.length, contract_note: note });
   }
 
@@ -79,9 +89,23 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       const rel = path.relative(realRoot, realFile);
       if (isSensitiveFile(rel)) return;
       const st = await fs.stat(realFile);
-      if (!st.isFile() || st.size > MAX_FILE) return;
+      if (!st.isFile() || st.size > MAX_FILE || st.size <= 0) return;
       if (total >= MAX_TOTAL) return;
-      const c = await fs.readFile(realFile, "utf8");
+      const readLen = Math.min(st.size, MAX_TOTAL - total + 1024);
+      const fh = await fs.open(realFile, "r");
+      let rawBuf: Buffer;
+      try {
+        rawBuf = Buffer.alloc(readLen);
+        const { bytesRead } = await fh.read(rawBuf, 0, readLen, 0);
+        rawBuf = rawBuf.subarray(0, bytesRead);
+      } finally {
+        await fh.close();
+      }
+      const probeLen = Math.min(rawBuf.length, 4096);
+      for (let i = 0; i < probeLen; i++) {
+        if (rawBuf[i] === 0) return;
+      }
+      const c = redactSecrets(rawBuf.toString("utf8"));
       const content = c.length > MAX_TOTAL - total ? c.slice(0, MAX_TOTAL - total) + "\n\n… (terpotong)" : c;
       total += content.length;
       picked.push({ file, content });
@@ -103,7 +127,10 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   }
 
   const note = picked.map((p) => `--- Sumber: ${p.file} ---\n\n${p.content}`).join("\n\n");
-  db.update(projects).set({ meta: { ...(project.meta ?? {}), contractNote: note }, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+  db.transaction((tx) => {
+    const fresh = tx.select({ meta: projects.meta }).from(projects).where(eq(projects.id, project.id)).get();
+    tx.update(projects).set({ meta: { ...(fresh?.meta ?? {}), contractNote: note }, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+  });
 
   return NextResponse.json({
     files: picked.map((p) => p.file),

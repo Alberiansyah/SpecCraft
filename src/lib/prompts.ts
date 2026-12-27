@@ -1,3 +1,19 @@
+import {
+  DESIGN_PRESETS,
+  DESIGN_PRESET_CATEGORIES,
+  type DesignPreset,
+  type DesignPresetCategory,
+  type DesignPresetTone,
+} from "./design-presets";
+
+export {
+  DESIGN_PRESETS,
+  DESIGN_PRESET_CATEGORIES,
+  type DesignPreset,
+  type DesignPresetCategory,
+  type DesignPresetTone,
+};
+
 export type PrdKind = "new" | "feature" | "change";
 
 export const SECTIONS = [
@@ -105,192 +121,6 @@ export function sectionCountFor(kind: PrdKind = "new"): number {
   if (kind === "change") return CHANGE_SECTIONS.length;   // 9
   return SECTIONS.length;                                 // 15
 }
-
-export type DesignPresetCategory = "auto" | "minimal" | "editorial" | "data" | "consumer" | "dark";
-
-export interface DesignPreset {
-  id: string;
-  label: string;
-  shortLabel: string;
-  category: DesignPresetCategory;
-  swatches: [string, string, string];
-  desc: string;
-  guide: string;
-}
-
-export const DESIGN_PRESET_CATEGORIES: { id: DesignPresetCategory | "all"; label: string }[] = [
-  { id: "all", label: "Semua" },
-  { id: "minimal", label: "Minimal & Modern" },
-  { id: "editorial", label: "Editorial & Hangat" },
-  { id: "data", label: "Data & Developer" },
-  { id: "consumer", label: "Konsumer & Brand" },
-  { id: "dark", label: "Gelap & Premium" },
-];
-
-export const DESIGN_PRESETS: DesignPreset[] = [
-  {
-    id: "auto",
-    label: "Otomatis sesuai domain",
-    shortLabel: "Otomatis",
-    category: "auto",
-    swatches: ["#FAF9F6", "#1E4E79", "#C4452C"],
-    desc: "AI memilih arah visual paling tepat untuk produk & target penggunanya",
-    guide: "Pilih arah visual yang paling autentik untuk domain & pengguna di PRD — jangan pakai tema dark-indigo generik bila domain tidak membutuhkannya.",
-  },
-  {
-    id: "crisp-minimal",
-    label: "Crisp Minimal (Linear / Vercel style)",
-    shortLabel: "Crisp Minimal",
-    category: "minimal",
-    swatches: ["#FFFFFF", "#E7E7E5", "#111110"],
-    desc: "Permukaan bersih, hairline border, kontras tajam, tipografi presisi, aksen tunggal hemat",
-    guide: "Aesthetic: Crisp Minimal / Technical Clarity. Hairline 1px borders, monochrome surface hierarchy, tabular numbers, zero decorative shadows/gradients, high-contrast typography, single surgical accent color.",
-  },
-  {
-    id: "nordic-calm",
-    label: "Nordic Calm (Scandi Mist & Fjord)",
-    shortLabel: "Nordic Calm",
-    category: "minimal",
-    swatches: ["#F6F7F8", "#2B4C59", "#E2E6E9"],
-    desc: "Permukaan mist sejuk, aksen fjord-slate tenang, ruang napas lega — untuk kesehatan, HR & SaaS tenang",
-    guide: "Aesthetic: Nordic Calm / Scandinavian Clarity. Cool snow/mist canvas (#F6F7F8), calm fjord-slate single accent (#2B4C59), soft mist borders (#E2E6E9), generous whitespace, restrained geometric sans-serif, zero heavy shadows or loud colors.",
-  },
-  {
-    id: "bento-modular",
-    label: "Bento Modular (Structured Grid)",
-    shortLabel: "Bento Modular",
-    category: "minimal",
-    swatches: ["#F5F5F7", "#18181B", "#2563EB"],
-    desc: "Grid bento asimetris seragam radius 12px, kartu KPI & chart rapi — untuk analitik & dashboard eksekutif",
-    guide: "Aesthetic: Bento Modular / Structured Grid. Neutral light-stone canvas (#F5F5F7), crisp white modular tiles with uniform 12px radius and 1px hairline borders, asymmetric bento spans, tabular-nums KPI readouts, restrained cobalt accent (#2563EB), zero decorative gradients.",
-  },
-  {
-    id: "editorial-warm",
-    label: "Editorial Warm (Notion / Craft style)",
-    shortLabel: "Editorial Warm",
-    category: "editorial",
-    swatches: ["#FAF9F6", "#DFDBD2", "#C4452C"],
-    desc: "Latar kertas hangat (off-white/warm stone), tipografi nyaman dibaca, aksen terakota/ink",
-    guide: "Aesthetic: Editorial Warm & Calm. Warm paper off-white background (#FAF9F6 or #F7F5F0), deep charcoal ink text, generous reading measure, subtle stone borders, muted earth/cobalt accent. Avoid sterile SaaS blue/indigo.",
-  },
-  {
-    id: "editorial-bold",
-    label: "Editorial Bold (Swiss / Zine)",
-    shortLabel: "Editorial Bold",
-    category: "editorial",
-    swatches: ["#F8F5EE", "#0F0F0E", "#E23A1F"],
-    desc: "Tipografi display serif besar, kontras hitam-ivory, grid asimetris, satu blok aksen solid — untuk media & konten",
-    guide: "Aesthetic: Editorial Bold / Swiss-Zine. Ivory/off-white background, ink-black type with oversized serif display headlines, asymmetric grid layout, thick rules, one solid accent block (vermilion/red), flat colors only, no shadows or gradients.",
-  },
-  {
-    id: "swiss-grid",
-    label: "Swiss International (Grid & Vermilion)",
-    shortLabel: "Swiss Grid",
-    category: "editorial",
-    swatches: ["#FFFFFF", "#111111", "#D9261C"],
-    desc: "Grid matematis ketat, rata kiri tabular, garis tipis hitam, aksen merah Swiss — untuk katalog, finansial & enterprise",
-    guide: "Aesthetic: Swiss International Typographic Style. Pure white surface, strict mathematical column grid, flush-left grotesque sans with tabular numbers, crisp 1px black horizontal rules, single Swiss vermilion accent (#D9261C), square corners, zero shadows or gradients.",
-  },
-  {
-    id: "botanical-organic",
-    label: "Botanical Organic (Linen & Forest Sage)",
-    shortLabel: "Botanical Organic",
-    category: "editorial",
-    swatches: ["#F4F2EC", "#2D5A3D", "#C7B299"],
-    desc: "Latar linen hangat alami, aksen forest-sage & pasir lembut — untuk F&B artisan, eco-commerce & hospitality",
-    guide: "Aesthetic: Botanical Organic. Natural warm linen canvas (#F4F2EC), deep forest-sage primary accent (#2D5A3D), warm clay/sand secondary tone (#C7B299), refined serif headings paired with clean readable sans, gentle hairline borders, calm earthy palette with zero neon.",
-  },
-  {
-    id: "retro-paper",
-    label: "Retro Print / Archival Zine",
-    shortLabel: "Retro Print",
-    category: "editorial",
-    swatches: ["#F3EFE6", "#1D3557", "#B23A2B"],
-    desc: "Kertas arsip koran klasik, garis ganda, aksen biru Prussia & merah stempel — untuk riset, komunitas & media",
-    guide: "Aesthetic: Retro Print / Archival Catalog. Warm archival newsprint stock (#F3EFE6), double-rule horizontal dividers, Prussian blue (#1D3557) and stamp-red (#B23A2B) accents, classic serif display paired with monospace catalog labels, flat inked surfaces, no modern gloss.",
-  },
-  {
-    id: "dense-workspace",
-    label: "Dense Workspace (Toolbar + Split Pane)",
-    shortLabel: "Dense Workspace",
-    category: "data",
-    swatches: ["#EEF1F5", "#1E4E79", "#0F172A"],
-    desc: "Kepadatan tinggi untuk power user, tabel data jelas, status badge tegas, fokus keyboard",
-    guide: "Aesthetic: High-Density Utility Workspace. Compact 4px/8px spacing rhythm, crisp data tables with sticky headers, monospace IDs/codes, explicit keyboard focus rings, split-pane or sidebar-first shell without wasted hero whitespace.",
-  },
-  {
-    id: "technical-blueprint",
-    label: "Technical Blueprint (Drafting Paper / Cobalt)",
-    shortLabel: "Blueprint",
-    category: "data",
-    swatches: ["#F2EDE0", "#1E4E79", "#17324D"],
-    desc: "Kertas gambar teknik: grid halus, garis kobalt hairline, anotasi mono, cap/stempel — untuk tool rekayasa & data",
-    guide: "Aesthetic: Technical Blueprint / Drafting Sheet. Warm parchment drafting-paper background with a fine cobalt grid, #1E4E79 cobalt hairline rules and frames, monospace annotations/dimension labels, boxed stamped metadata, sharp rectangular corners, flat colors, zero gradients/shadows.",
-  },
-  {
-    id: "warm-fintech",
-    label: "Warm Fintech (Ledger & Emerald)",
-    shortLabel: "Warm Fintech",
-    category: "data",
-    swatches: ["#FAF8F4", "#0F5132", "#1E293B"],
-    desc: "Kertas buku besar hangat, angka tabular presisi, aksen emerald & slate — untuk akuntansi, POS & keuangan UMKM",
-    guide: "Aesthetic: Warm Fintech / Ledger Paper. Warm ivory ledger background (#FAF8F4), deep emerald primary accent (#0F5132) paired with ink-slate (#1E293B), strict tabular-nums alignment for monetary figures, crisp debit/credit rows and clear status badges, zero gradients.",
-  },
-  {
-    id: "clean-consumer",
-    label: "Clean Consumer (Mobile-first / UMKM)",
-    shortLabel: "Clean Consumer",
-    category: "consumer",
-    swatches: ["#F1F7F2", "#17734A", "#FFF4DC"],
-    desc: "Tombol sentuh lega (≥44px), hirarki langkah jelas, bahasa membumi, kontras tinggi di luar ruangan",
-    guide: "Aesthetic: Clean Consumer / Field-Ready. High-legibility daylight palette, large tap targets (min 44x44px), unmistakable primary CTA per screen, plain domain language, forgiving error recovery.",
-  },
-  {
-    id: "playful-warm",
-    label: "Playful Warm (Consumer Delight)",
-    shortLabel: "Playful Warm",
-    category: "consumer",
-    swatches: ["#FFF5E1", "#E4572E", "#1E7A6F"],
-    desc: "Warna hangat ceria solid, sudut membulat besar, tipografi tebal ramah, badge stiker — untuk edukasi, F&B & komunitas",
-    guide: "Aesthetic: Playful Warm / Consumer Delight. Warm cream or sunny background, solid saturated coral/teal/yellow blocks (never gradients), generously rounded corners, chunky friendly sans headings, sticker-style badges, clear large CTAs, cheerful yet organized.",
-  },
-  {
-    id: "neo-brutalist",
-    label: "Neo-Brutalist (Hard Ink & Acid Yellow)",
-    shortLabel: "Neo-Brutalist",
-    category: "consumer",
-    swatches: ["#FFFDF7", "#111111", "#F5D90A"],
-    desc: "Border tinta tebal 2px, offset shadow datar 3px tanpa blur, blok warna solid tegas — untuk creator, event & startup",
-    guide: "Aesthetic: Neo-Brutalist / Hard Ink. Warm off-white background (#FFFDF7), crisp 2px solid black ink borders (#111111), flat 3px solid offset shadows (zero blur), acid-yellow (#F5D90A) and bold solid color blocks, chunky grotesque headlines, sharp or small corners, zero gradients.",
-  },
-  {
-    id: "refined-dark",
-    label: "Refined Dark (Charcoal + Champagne)",
-    shortLabel: "Refined Dark",
-    category: "dark",
-    swatches: ["#141210", "#332F29", "#C8A96A"],
-    desc: "Charcoal dalam, aksen champagne redup, serif elegan, hairline halus — untuk produk premium, finansial & hospitality",
-    guide: "Aesthetic: Refined Dark / Premium. Deep charcoal (#141210) surfaces, muted champagne-gold accent (#C8A96A), refined serif headings, generous spacing, thin metallic hairlines, restrained palette with no neon, glow or bright saturated colors.",
-  },
-  {
-    id: "obsidian-pro",
-    label: "Obsidian Studio (Neutral Dark Pro)",
-    shortLabel: "Obsidian Studio",
-    category: "dark",
-    swatches: ["#0E0F11", "#181A1F", "#38BDF8"],
-    desc: "Dark mode netral presisi, hairline tipis, kontras baca tinggi, aksen ice-cyan redup — untuk AI tool, IDE & dev SaaS",
-    guide: "Aesthetic: Obsidian Studio / Neutral Dark Pro. True neutral charcoal surfaces (#0E0F11 canvas, #16181C elevated), crisp 1px hairlines (#262930), high-contrast text, single restrained ice-cyan accent (#38BDF8) with ZERO neon glow, purple haze, or glassmorphism.",
-  },
-  {
-    id: "terminal-mono",
-    label: "Terminal Mono (Developer Utility)",
-    shortLabel: "Terminal Mono",
-    category: "dark",
-    swatches: ["#0B0F0C", "#223028", "#3FB950"],
-    desc: "Latar gelap pekat, tipografi mono, aksen hijau fosfor, motif prompt `$` — untuk tool developer, CLI & internal teknis",
-    guide: "Aesthetic: Terminal Mono / Developer Utility. Near-black green-tinted background (#0B0F0C), monospace-first typography, phosphor green or amber text accents, `$` prompt-prefix motifs, box-drawing hairlines, square corners, dense but legible, no rounded cards, no gradients.",
-  },
-];
 
 /** System prompt untuk PRD PERUBAHAN KECIL — perubahan terfokus pada produk yang sudah jadi (9 section). */
 export function changePromptFor(lang: string): string {
@@ -549,7 +379,7 @@ ${id ? "ATURAN ISI MENDALAM:" : "DETAILED CONTENT RULES:"}
 - **§5 (${id ? "Blueprint Halaman" : "Screen Blueprint"})**: ${id ? "Ambil daftar halaman dari PRD lalu petakan satu per satu: nama/route halaman, struktur zona layout (mis. header action bar + filter strip + main table), komponen yang dipakai, dan maks 1 Primary CTA per area agar hierarki tidak datar." : "Map every page from the PRD: route, layout zones, components used, and max 1 Primary CTA per view."}
 - **§6 (${id ? "Komponen Inti" : "Core Components"})**: ${id ? "6–10 komponen utama produk (tombol, input/select, tabel/list, card non-klise, modal/drawer, badge/chip, nav item, toast) dengan aturan visual spesifik + states (`default`, `hover`, `focus-visible`, `active`, `disabled`)." : "6–10 core components with visual rules and explicit `default`, `hover`, `focus-visible`, `active`, `disabled` states."}
 - **§7 (State Matrix & Microcopy)**: ${id ? "Aturan wajib 5 state global: **Empty** (ilustrasi minimal/ikon + pesan domain + CTA langsung), **Loading** (skeleton sesuai bentuk konten, bukan spinner polos), **Error** (pesan spesifik + tombol retry/recovery), **Success** (konfirmasi non-intrusif), **Disabled** (alasan jelas). Plus contoh microcopy tombol/error spesifik domain." : "Mandatory 5 states: Empty, Loading (content-shaped skeleton), Error (actionable recovery), Success, Disabled + domain-specific microcopy rules."}
-- **§8 (Anti-AI-Slop)**: ${id ? "Daftar LARANGAN keras dan terukur: (1) dilarang gradient dekoratif, glassmorphism blur berlebihan, atau neon glow; (2) dilarang grid 3 kolom kartu identik icon-judul-deskripsi generik; (3) dilarang emoji sebagai ikon UI — gunakan ikon vektor konsisten (Lucide/Heroicons); (4) dilarang placeholder copy (Lorem ipsum, \"Sample Project\", \"Get Started\", \"Welcome back!\"); (5) warna aksen maksimal 1 warna utama yang dipakai hemat hanya untuk aksi primer/status aktif; (6) dilarang dark-slate + purple/indigo glow default bila arah desain bukan itu; (7) wajib usable tanpa horizontal scroll di 390px dan rapi di 1440px." : "Hard anti-slop ban list: (1) no gratuitous gradients, glassmorphism, or neon glow; (2) no uniform 3-col icon-title-blurb card grids; (3) no emoji as UI icons — use consistent vector icon library; (4) no placeholder copy; (5) single primary accent used sparingly; (6) no unrequested dark-slate/indigo default; (7) usable without horizontal overflow at 390px and 1440px."}
+- **§8 (Anti-AI-Slop)**: ${id ? "Daftar LARANGAN keras dan terukur: (1) dilarang gradient dekoratif, glassmorphism blur berlebihan, efek 3D/clay, atau neon glow tak terkendali (KECUALI bila arah estetika pilihan user di atas memang secara eksplisit memintanya — terapkan secara terukur & tetap jaga keterbacaan WCAG AA); (2) dilarang grid 3 kolom kartu identik icon-judul-deskripsi generik; (3) dilarang emoji sebagai ikon UI — gunakan ikon vektor konsisten (Lucide/Heroicons); (4) dilarang placeholder copy (Lorem ipsum, \"Sample Project\", \"Get Started\", \"Welcome back!\"); (5) warna aksen maksimal 1 warna utama yang dipakai hemat hanya untuk aksi primer/status aktif; (6) dilarang dark-slate + purple/indigo glow default bila arah estetika pilihan user bukan tema gelap/aurora tersebut; (7) wajib usable tanpa horizontal scroll di 390px dan rapi di 1440px." : "Hard anti-slop ban list: (1) no gratuitous gradients, excessive glassmorphism blur, 3D/clay effects, or uncontrolled neon glow (EXCEPT where the user's selected aesthetic direction above explicitly calls for subtle translucency, controlled spotlight/aurora, tactile bevel/clay, or tactical neon — execute with discipline and keep WCAG AA contrast); (2) no uniform 3-col icon-title-blurb card grids; (3) no emoji as UI icons — use consistent vector icon library; (4) no placeholder copy; (5) single primary accent used sparingly; (6) no unrequested dark-slate/indigo default unless explicitly requested by the selected preset; (7) usable without horizontal overflow at 390px and 1440px."}
 - ${id ? "Jika konteks menyebut DESIGN.md proyek induk (untuk fitur baru), WAJIB selaraskan token, tipografi, dan pola shell agar fitur baru terlihat menyatu sebagai satu produk yang sama." : "If parent DESIGN.md context is provided (for feature additions), MUST align tokens, typography, and shell patterns so the new feature feels native to the existing app."}
 - ${id ? "Target panjang: ringkas tapi padat informasi (~140–220 baris), langsung siap ditempel ke prompt agent coding." : "Target length: concise yet information-dense (~140–220 lines), directly actionable by coding agents."}`;
 }

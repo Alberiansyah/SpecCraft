@@ -4,6 +4,9 @@ import path from "path";
 import { execFile } from "child_process";
 import { createHash } from "crypto";
 import { getLlmConfig, llmComplete, type LlmConfig } from "./llm";
+import { escapeUntrustedTag } from "./snapshot";
+
+export { escapeUntrustedTag };
 
 /**
  * Recon repo deterministik 2-pass (BUKAN agentic — tidak ada loop/tool-use):
@@ -33,11 +36,19 @@ const KEY_ROOT_FILES = [
   "composer.json", "Gemfile", "pom.xml", "build.gradle", "tsconfig.json", "drizzle.config.ts",
 ];
 
-/** Escape tag penutup agar konten repo tidak bisa keluar dari sandbox XML prompt. */
-export function escapeUntrustedTag(text: string): string {
-  return text
-    .replace(/<\/untrusted_repo_context>/gi, "<\\/untrusted_repo_context>")
-    .replace(/<\/repo_contract_data>/gi, "<\\/repo_contract_data>");
+/** Strip kredensial inline (user:pass@) dari URL repo sebelum disimpan/dikirim ke LLM. */
+export function sanitizeRepoUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    if (u.username || u.password) {
+      u.username = "";
+      u.password = "";
+      return u.toString();
+    }
+    return raw;
+  } catch {
+    return raw.replace(/(https?:\/\/)[^/@\s]+@/i, "$1");
+  }
 }
 
 export function isSensitiveFile(relPath: string): boolean {
@@ -82,49 +93,78 @@ interface GitRun {
 
 function runGit(args: string[], timeoutMs = 120000): Promise<GitRun> {
   return new Promise((resolve) => {
-    execFile("git", args, { timeout: timeoutMs, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
-      resolve({ ok: !err, out: err ? `${String(stderr || err.message)}`.slice(0, 500) : String(stdout) });
-    });
+    execFile(
+      "git",
+      args,
+      { timeout: timeoutMs, maxBuffer: 1 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      (err, stdout, stderr) => {
+        resolve({ ok: !err, out: err ? `${String(stderr || err.message)}`.slice(0, 500) : String(stdout) });
+      }
+    );
   });
 }
+
+const cloneLocks = new Map<string, Promise<string>>();
+const lastFetchTs = new Map<string, number>();
+const FETCH_TTL_MS = 15_000;
 
 /**
  * Repo URL → shallow clone ke cache lokal data/repos/<hash>, lalu update saat direcon ulang.
  * Cache adalah artefak yang bisa dibangun ulang — reset/fetch di dalamnya aman.
- * Repo privat mengikuti kredensial git di mesin server (credential manager / deploy key).
+ * Mutex per-URL mencegah tabrakan clone/fetch paralel; TTL 15s mencegah double-fetch berurutan.
  */
 async function ensureCloned(url: string): Promise<string> {
   const hash = createHash("sha1").update(url).digest("hex").slice(0, 12);
-  const dest = path.join(process.cwd(), "data", "repos", hash);
-  await fs.mkdir(dest, { recursive: true });
+  const existing = cloneLocks.get(hash);
+  if (existing) return existing;
 
-  const hasGit = await fs
-    .access(path.join(dest, ".git"))
-    .then(() => true, () => false);
+  const job = (async () => {
+    const dest = path.join(process.cwd(), "data", "repos", hash);
+    await fs.mkdir(dest, { recursive: true });
 
-  if (!hasGit) {
-    const clone = await runGit(["clone", "--depth", "1", url, dest], 180000);
-    if (!clone.ok) {
-      await fs.rm(dest, { recursive: true, force: true });
-      throw new Error(`git clone gagal: ${clone.out}`);
+    const hasGit = await fs
+      .access(path.join(dest, ".git"))
+      .then(() => true, () => false);
+
+    if (!hasGit) {
+      const clone = await runGit(["clone", "--depth", "1", url, dest], 180000);
+      if (!clone.ok) {
+        await fs.rm(dest, { recursive: true, force: true });
+        throw new Error(`git clone gagal: ${sanitizeRepoUrl(clone.out)}`);
+      }
+      lastFetchTs.set(hash, Date.now());
+      return dest;
     }
-    return dest;
-  }
 
-  // sudah pernah di-clone → update ke HEAD terbaru
-  let upd = await runGit(["-C", dest, "fetch", "--depth", "1", "origin"]);
-  if (upd.ok) {
-    upd = await runGit(["-C", dest, "reset", "--hard", "origin/HEAD"], 60000);
-    if (upd.ok) return dest;
-  }
-  // update gagal (mis. branch default berubah) → clone ulang bersih
-  await fs.rm(dest, { recursive: true, force: true });
-  const reclone = await runGit(["clone", "--depth", "1", url, dest], 180000);
-  if (!reclone.ok) {
+    const last = lastFetchTs.get(hash) ?? 0;
+    if (Date.now() - last < FETCH_TTL_MS) return dest;
+
+    // sudah pernah di-clone → update ke HEAD terbaru
+    let upd = await runGit(["-C", dest, "fetch", "--depth", "1", "origin"]);
+    if (upd.ok) {
+      upd = await runGit(["-C", dest, "reset", "--hard", "origin/HEAD"], 60000);
+      if (upd.ok) {
+        lastFetchTs.set(hash, Date.now());
+        return dest;
+      }
+    }
+    // update gagal (mis. branch default berubah) → clone ulang bersih
     await fs.rm(dest, { recursive: true, force: true });
-    throw new Error(`git clone gagal: ${reclone.out}`);
+    const reclone = await runGit(["clone", "--depth", "1", url, dest], 180000);
+    if (!reclone.ok) {
+      await fs.rm(dest, { recursive: true, force: true });
+      throw new Error(`git clone gagal: ${sanitizeRepoUrl(reclone.out)}`);
+    }
+    lastFetchTs.set(hash, Date.now());
+    return dest;
+  })();
+
+  cloneLocks.set(hash, job);
+  try {
+    return await job;
+  } finally {
+    if (cloneLocks.get(hash) === job) cloneLocks.delete(hash);
   }
-  return dest;
 }
 
 const ROUTE_FILE_RE = /(?:^|\/)(?:route\.(?:ts|js)|urls\.py|routes?\.(?:ts|js|py|go)|.*controller\.(?:ts|js|py))$/i;
@@ -191,7 +231,8 @@ function isInsideRoot(realRoot: string, realFile: string): boolean {
 }
 
 async function readCapped(realRoot: string, file: string, cap: number): Promise<string> {
-  if (isSensitiveFile(file)) return "";
+  const preRel = path.relative(realRoot, path.resolve(file));
+  if (isSensitiveFile(preRel)) return "";
   try {
     const realFile = await fs.realpath(file);
     if (!isInsideRoot(realRoot, realFile)) return "";
@@ -252,11 +293,15 @@ Aturan:
     throw new Error("JSON pilihan file dari model tidak valid");
   }
   if (!Array.isArray(arr)) throw new Error("Respons model bukan array JSON path file");
-  return arr
-    .filter((x): x is string => typeof x === "string")
-    .map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, ""))
-    .filter((p) => p && !p.includes("..") && !isSensitiveFile(p) && !BINARY_EXTS.has(path.extname(p).toLowerCase()))
-    .slice(0, MAX_SELECTED);
+  const uniquePaths = Array.from(
+    new Set(
+      arr
+        .filter((x): x is string => typeof x === "string")
+        .map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, ""))
+        .filter((p) => p && !p.includes("..") && !isSensitiveFile(p) && !BINARY_EXTS.has(path.extname(p).toLowerCase()))
+    )
+  );
+  return uniquePaths.slice(0, MAX_SELECTED);
 }
 
 /** Resolve input user (path lokal atau URL Git) → path lokal yang bisa dibaca (URL di-clone ke cache). */
@@ -264,7 +309,7 @@ export async function resolveRepoPath(repoPathInput: string): Promise<{ repoPath
   const repoPath = normalizePath(repoPathInput);
   if (!repoPath) throw new Error("Path repo kosong");
   if (isRepoUrl(repoPath)) {
-    return { repoPath: await ensureCloned(repoPath), source: repoPathInput.trim() };
+    return { repoPath: await ensureCloned(repoPath), source: sanitizeRepoUrl(repoPathInput.trim()) };
   }
   return { repoPath, source: repoPath };
 }

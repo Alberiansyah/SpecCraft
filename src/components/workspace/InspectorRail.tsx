@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Lock, Plus, Trash2, AlertTriangle, CheckCircle2, XCircle, Sparkles, ArrowUpRight, Copy, Check, Loader2 } from "lucide-react";
 import { RiskStamp } from "@/components/RiskStamp";
 import type { PreflightResult } from "@/lib/preflight";
@@ -92,7 +92,28 @@ function sectionHintFor(checkKey: string, kind: "new" | "feature" | "change"): s
   }
 }
 
-export default function InspectorRail({
+function formatValidationDetail(detail: Record<string, unknown> | undefined): string {
+  if (!detail) return "";
+  const parts: string[] = [];
+  if (Array.isArray(detail.missing) && detail.missing.length) {
+    parts.push(`Kurang: ${detail.missing.slice(0, 4).join(", ")}${detail.missing.length > 4 ? "…" : ""}`);
+  }
+  if (Array.isArray(detail.empty) && detail.empty.length) {
+    parts.push(`Kosong: ${detail.empty.slice(0, 3).join(", ")}`);
+  }
+  if (Array.isArray(detail.found) && detail.found.length) {
+    parts.push(`Ditemukan: ${detail.found.slice(0, 4).join(", ")}`);
+  }
+  if (typeof detail.count === "number" && typeof detail.max === "number") {
+    parts.push(`${detail.count}/${detail.max}`);
+  }
+  if (typeof detail.message === "string" && detail.message.trim()) {
+    parts.push(detail.message.trim());
+  }
+  return parts.join(" · ");
+}
+
+const InspectorRail = memo(function InspectorRail({
   mode,
   prdKind = "new",
   validations,
@@ -285,18 +306,26 @@ export default function InspectorRail({
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--warn-ink)" }} strokeWidth={1.75} />
                     );
                   const canJump = Boolean(sectionHint);
+                  const detailText = v.status === "pass" ? "" : formatValidationDetail(v.detail);
                   return (
                     <li key={v.check_key}>
                       <button
                         type="button"
                         onClick={() => sectionHint && onJumpSection(sectionHint)}
-                        className={`w-full flex items-center gap-2 px-2 py-1 rounded-tag text-left text-[12px] transition-colors ${canJump ? "hover:bg-subtle cursor-pointer" : "cursor-default"}`}
+                        className={`w-full flex items-start gap-2 px-2 py-1 rounded-tag text-left text-[12px] transition-colors ${canJump ? "hover:bg-subtle cursor-pointer" : "cursor-default"}`}
                         style={{ color: "var(--ink-secondary)" }}
                         title={canJump ? "Klik untuk lompat ke section terkait" : undefined}
                       >
-                        {icon}
-                        <span className="flex-1 truncate">{label}</span>
-                        {canJump && <ArrowUpRight className="w-3 h-3 opacity-40 shrink-0" strokeWidth={1.5} />}
+                        <span className="mt-0.5 shrink-0">{icon}</span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block truncate">{label}</span>
+                          {detailText && (
+                            <span className="block font-mono text-[10px] leading-snug mt-0.5" style={{ color: v.status === "fail" ? "var(--danger-ink)" : "var(--warn-ink)" }}>
+                              {detailText}
+                            </span>
+                          )}
+                        </span>
+                        {canJump && <ArrowUpRight className="w-3 h-3 opacity-40 shrink-0 mt-0.5" strokeWidth={1.5} />}
                       </button>
                     </li>
                   );
@@ -383,4 +412,6 @@ export default function InspectorRail({
       </button>
     </aside>
   );
-}
+});
+
+export default InspectorRail;

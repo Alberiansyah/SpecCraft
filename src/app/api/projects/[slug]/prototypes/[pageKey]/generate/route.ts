@@ -66,10 +66,25 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string; page
   const previousHtml = prototype.htmlContent?.trim() ?? "";
   const isIteration = previousHtml.length > 0;
 
-  const user = `Nama produk: ${project.name}
+  const designNotes = kind === "new" ? (project.meta?.designNotes?.trim() ?? "") : "";
+  const notesBlock = designNotes
+    ? `\n\nARAHAN & PREFERENSI UI PERMANEN USER (WAJIB diikuti di seluruh halaman):\n${designNotes}`
+    : "";
+
+  // Susun prefix statis (konteks proyek + DESIGN.md + arahan terkunci + PRD) di awal agar identik
+  // antar halaman dan memanfaatkan Prompt Caching provider tanpa mengurangi detail.
+  const user = `=== KONTEKS PROYEK (STATIS) ===
+Nama produk: ${project.name}
 Jenis PRD: ${kind}
 Target user: ${project.meta?.targetUser ?? "(tidak disebut)"}
 Platform: ${project.meta?.platform ?? "(lihat PRD)"}
+
+${designBlock}${notesBlock}
+
+PRD terbaru (v${latest.versionNo}):
+${latest.contentMd}
+
+=== TARGET HALAMAN ===
 Halaman target: ${prototype.title}
 page_key: ${prototype.pageKey}
 Route: ${prototype.route || "(tidak disebut)"}
@@ -77,11 +92,6 @@ Ringkasan halaman: ${prototype.summary || "(lihat section Halaman & Alur UI pada
 Viewport hint: ${viewportHint}
 Mode: ${isIteration ? "ITERASI ULANG (revisi HTML sebelumnya)" : "GENERATE BARU"}
 ${instruction ? `Instruksi revisi dari user (WAJIB diterapkan):\n${instruction}` : ""}
-
-${designBlock}
-
-PRD terbaru (v${latest.versionNo}):
-${latest.contentMd}
 ${isIteration ? `\nHTML sebelumnya (v${prototype.versionNo}) yang harus direvisi:\n${previousHtml}` : ""}
 
 Keluarkan HANYA dokumen HTML5 self-contained untuk halaman "${prototype.title}".`;

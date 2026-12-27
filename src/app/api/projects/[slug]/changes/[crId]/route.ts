@@ -17,6 +17,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { slug: stri
     .get();
   if (!cr) return NextResponse.json({ error: "Change Request tidak ditemukan" }, { status: 404 });
 
+  if (cr.status === "merged_to_baseline") {
+    return NextResponse.json(
+      { error: `${cr.crCode} sudah digabung ke Master PRD dan terkunci (read-only).` },
+      { status: 409 }
+    );
+  }
+
   const body = (await req.json().catch(() => ({}))) as {
     title?: string;
     request_prompt?: string;
@@ -28,21 +35,6 @@ export async function PATCH(req: NextRequest, { params }: { params: { slug: stri
     resolve_question?: { id: string; answer: string; is_resolved: boolean };
   };
 
-  if (body.resolve_question?.id) {
-    db.update(changeOpenQuestions)
-      .set({
-        answer: String(body.resolve_question.answer ?? ""),
-        isResolved: body.resolve_question.is_resolved ? 1 : 0,
-      })
-      .where(
-        and(
-          eq(changeOpenQuestions.id, body.resolve_question.id),
-          eq(changeOpenQuestions.changeRequestId, cr.id)
-        )
-      )
-      .run();
-  }
-
   const patch: Partial<typeof changeRequests.$inferInsert> = { updatedAt: Date.now() };
   if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim().slice(0, 120);
   if (typeof body.request_prompt === "string") patch.requestPrompt = body.request_prompt;
@@ -53,13 +45,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { slug: stri
   if (typeof body.risk_level === "string" && ALLOWED_RISK.has(body.risk_level)) patch.riskLevel = body.risk_level;
   if (typeof body.risk_reason === "string") patch.riskReason = body.risk_reason;
   if (typeof body.status === "string" && ALLOWED_STATUS.has(body.status)) {
-    if (cr.status === "merged_to_baseline" && body.status !== "merged_to_baseline") {
-      return NextResponse.json(
-        { error: `${cr.crCode} sudah digabung ke Master PRD dan statusnya tidak bisa diubah manual.` },
-        { status: 409 }
-      );
-    }
-    if (body.status === "merged_to_baseline" && cr.status !== "merged_to_baseline") {
+    if (body.status === "merged_to_baseline") {
       return NextResponse.json(
         { error: "Gunakan endpoint /merge untuk menandai Change Request sebagai merged_to_baseline." },
         { status: 400 }
@@ -68,7 +54,37 @@ export async function PATCH(req: NextRequest, { params }: { params: { slug: stri
     patch.status = body.status;
   }
 
-  db.update(changeRequests).set(patch).where(eq(changeRequests.id, cr.id)).run();
+  const outcome = db.transaction((tx) => {
+    const fresh = tx.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.id, cr.id)).get();
+    if (!fresh) return "missing" as const;
+    if (fresh.status === "merged_to_baseline") return "merged" as const;
+
+    if (body.resolve_question?.id) {
+      tx.update(changeOpenQuestions)
+        .set({
+          answer: String(body.resolve_question.answer ?? ""),
+          isResolved: body.resolve_question.is_resolved ? 1 : 0,
+        })
+        .where(
+          and(
+            eq(changeOpenQuestions.id, body.resolve_question.id),
+            eq(changeOpenQuestions.changeRequestId, cr.id)
+          )
+        )
+        .run();
+    }
+
+    tx.update(changeRequests).set(patch).where(eq(changeRequests.id, cr.id)).run();
+    return "ok" as const;
+  });
+
+  if (outcome === "missing") return NextResponse.json({ error: "Change Request tidak ditemukan" }, { status: 404 });
+  if (outcome === "merged") {
+    return NextResponse.json(
+      { error: `${cr.crCode} sudah digabung ke Master PRD dan terkunci (read-only).` },
+      { status: 409 }
+    );
+  }
 
   const updated = db.select().from(changeRequests).where(eq(changeRequests.id, cr.id)).get();
   const files = db.select().from(changeImpactedFiles).where(eq(changeImpactedFiles.changeRequestId, cr.id)).all();
@@ -98,8 +114,20 @@ export async function PATCH(req: NextRequest, { params }: { params: { slug: stri
 export async function DELETE(_req: NextRequest, { params }: { params: { slug: string; crId: string } }) {
   const proj = db.select().from(projects).where(eq(projects.slug, params.slug)).get();
   if (!proj) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
-  db.delete(changeRequests)
+  const cr = db
+    .select({ id: changeRequests.id, crCode: changeRequests.crCode, status: changeRequests.status })
+    .from(changeRequests)
     .where(and(eq(changeRequests.id, params.crId), eq(changeRequests.projectId, proj.id)))
+    .get();
+  if (!cr) return NextResponse.json({ error: "Change Request tidak ditemukan" }, { status: 404 });
+  if (cr.status === "merged_to_baseline") {
+    return NextResponse.json(
+      { error: `${cr.crCode} sudah digabung ke Master PRD dan tidak bisa dihapus.` },
+      { status: 409 }
+    );
+  }
+  db.delete(changeRequests)
+    .where(and(eq(changeRequests.id, cr.id), eq(changeRequests.projectId, proj.id)))
     .run();
   return NextResponse.json({ ok: true });
 }

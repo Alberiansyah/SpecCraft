@@ -139,8 +139,10 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           return;
         }
 
-        const nextStatus = project.status === "draft" || project.status === "final" ? project.status : "klarifikasi";
-        const saved = db.transaction((tx) => {
+        const savedResult = db.transaction((tx) => {
+          const fresh = tx.select({ status: projects.status }).from(projects).where(eq(projects.id, project.id)).get();
+          const currentStatus = fresh?.status ?? project.status;
+          const nextStatus = currentStatus === "draft" || currentStatus === "final" ? currentStatus : "klarifikasi";
           tx.delete(clarifications).where(eq(clarifications.projectId, project.id)).run();
           const out = qs.map((x, i) => {
             const id = uuid();
@@ -164,12 +166,12 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
             };
           });
           tx.update(projects).set({ status: nextStatus, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
-          return out;
+          return { out, nextStatus };
         });
 
         // `items` mengikuti bentuk GET /clarifications agar klien bisa langsung merender tanpa refresh
-        const items = saved.map((s) => ({ ...s, answer: null, answered_at: null }));
-        send({ type: "done", questions: saved, items, project_status: nextStatus });
+        const items = savedResult.out.map((s) => ({ ...s, answer: null, answered_at: null }));
+        send({ type: "done", questions: savedResult.out, items, project_status: savedResult.nextStatus });
       } catch (e) {
         if (!req.signal.aborted) {
           send({ type: "error", message: e instanceof Error ? e.message : "Gagal menyusun pertanyaan klarifikasi" });

@@ -89,7 +89,8 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
         if (opts.stack !== false) kept.push("pilihan tech stack");
         if (opts.apiPatterns !== false) kept.push("pola API & struktur data");
         if (opts.criteriaStyle !== false) kept.push("gaya acceptance criteria");
-        cloneRef = `\n\nPRD proyek referensi (warisi HANYA pola berikut: ${kept.join(", ") || "tidak ada"}; semua konten spesifik seperti nama proyek, fitur, dan entitas dari PRD referensi TIDAK boleh dibawa — sesuaikan semuanya dengan ide baru):\n\n${srcLatest.contentMd}`;
+        const cloneSlice = srcLatest.contentMd.length > 45000 ? srcLatest.contentMd.slice(0, 45000) + "\n\n… (terpotong)" : srcLatest.contentMd;
+        cloneRef = `\n\nPRD proyek referensi (warisi HANYA pola berikut: ${kept.join(", ") || "tidak ada"}; semua konten spesifik seperti nama proyek, fitur, dan entitas dari PRD referensi TIDAK boleh dibawa — sesuaikan semuanya dengan ide baru):\n\n${cloneSlice}`;
       } else {
         const prdSlice = srcLatest.contentMd.length > 45000 ? srcLatest.contentMd.slice(0, 45000) + "\n\n… (terpotong)" : srcLatest.contentMd;
         parentContext = `\n\n===== KONTEKS PRODUK INDUK (${srcProj.name}) — fitur/perubahan ini HARUS menyatu dengan sistem, tabel, API, & UI berikut =====\n\n${prdSlice}`;
@@ -219,13 +220,20 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           kind,
           checks,
         });
-        const updates: Record<string, unknown> = { updatedAt: Date.now() };
-        if (project.status !== "final") updates.status = "draft";
-        if (kind !== "new" && !(project.mustNotChangeJson?.length)) {
-          const extracted = extractMustNotChangeBullets(content);
-          if (extracted.length) updates.mustNotChangeJson = extracted;
-        }
-        db.update(projects).set(updates).where(eq(projects.id, project.id)).run();
+        db.transaction((tx) => {
+          const fresh = tx
+            .select({ status: projects.status, mustNotChangeJson: projects.mustNotChangeJson })
+            .from(projects)
+            .where(eq(projects.id, project.id))
+            .get();
+          const updates: Record<string, unknown> = { updatedAt: Date.now() };
+          if ((fresh?.status ?? project.status) !== "final") updates.status = "draft";
+          if (kind !== "new" && !(fresh?.mustNotChangeJson?.length)) {
+            const extracted = extractMustNotChangeBullets(content);
+            if (extracted.length) updates.mustNotChangeJson = extracted;
+          }
+          tx.update(projects).set(updates).where(eq(projects.id, project.id)).run();
+        });
         send({ type: "done", version_no: saved.versionNo, language: lang, validations: formatChecks(saved.checks), prompt_tokens: totalUsage?.prompt_tokens ?? null, completion_tokens: totalUsage?.completion_tokens ?? null });
       } catch (err) {
         if (!req.signal.aborted) {

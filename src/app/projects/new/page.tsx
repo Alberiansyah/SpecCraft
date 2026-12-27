@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -173,6 +173,9 @@ function NewProjectInner() {
   const templateParam = search.get("template") ?? "";
 
   const [mode, setMode] = useState<IntakeMode>(initialMode);
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
   const [deltaKind, setDeltaKind] = useState<DeltaKind>("feature");
   // Best Practice default: langsung arahkan ke Path Folder Lokal / Git URL + Auto Recon
   const [deltaSource, setDeltaSource] = useState<DeltaSource>("repo");
@@ -274,10 +277,12 @@ function NewProjectInner() {
       .catch(() => {});
   }, [templateParam]);
 
-  const secretWarnings = useMemo(() => {
-    const combined = [snapPrd, snapSchema, snapPkg, snapTree, importPrd].join("\n");
-    return detectSecrets(combined);
-  }, [snapPrd, snapSchema, snapPkg, snapTree, importPrd]);
+  const combinedSecretInput = useMemo(
+    () => (mode === "new" ? importPrd : [snapPrd, snapSchema, snapPkg, snapTree].join("\n")),
+    [mode, snapPrd, snapSchema, snapPkg, snapTree, importPrd]
+  );
+  const deferredSecretInput = useDeferredValue(combinedSecretInput);
+  const secretWarnings = useMemo(() => detectSecrets(deferredSecretInput), [deferredSecretInput]);
 
   // Sumber Clone hanya proyek yang sudah punya PRD selesai (hasil generate / recon)
   const prdProjects = useMemo(
@@ -401,7 +406,7 @@ function NewProjectInner() {
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error ?? "Gagal mengecek repository");
       setProbe(d as ProbeInfo);
-      if (d.stack?.length) {
+      if (d.stack?.length && mode !== "clone") {
         const detected = d.stack.slice(0, 5).join(" + ");
         if (STACK_SUGGESTIONS.includes(detected)) {
           setTechStack(detected);
@@ -622,7 +627,11 @@ function NewProjectInner() {
           source_project_id: sourceProjectId,
           idea_raw: idea.trim(),
           output_language: lang,
-          meta: { kind: deltaKind },
+          meta: {
+            kind: deltaKind,
+            targetUser: targetUser || undefined,
+            platform: resolvedPlatform || undefined,
+          },
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -632,11 +641,17 @@ function NewProjectInner() {
         return setError(data.error ?? "Gagal membuat Delta PRD");
       }
       if (mncList.length) {
-        await fetch(`/api/projects/${data.slug}`, {
+        const mncRes = await fetch(`/api/projects/${data.slug}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ must_not_change: mncList }),
         });
+        if (!mncRes.ok) {
+          setBusy(false);
+          setProgressLabel("");
+          setCreatedSlug(data.slug);
+          return setError("Proyek sudah dibuat, tetapi aturan Must Not Change gagal disimpan — silakan tambahkan ulang di workspace.");
+        }
       }
       goToWorkspace(data.slug);
       return;

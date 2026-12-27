@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Play,
@@ -87,6 +87,8 @@ interface ClarItem {
 
 export default function WorkspacePage() {
   const { slug } = useParams<{ slug: string }>();
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [project, setProject] = useState<ProjectState | null>(null);
   const [sourceProj, setSourceProj] = useState<{ slug: string; name: string } | null>(null);
@@ -102,6 +104,7 @@ export default function WorkspacePage() {
   const [metrics, setMetrics] = useState<PrdMetrics | null>(null);
   const [versions, setVersions] = useState<VersionItem[]>([]);
   const [clarifications, setClarifications] = useState<ClarItem[]>([]);
+  const [clarDirty, setClarDirty] = useState(false);
   const [clarBusy, setClarBusy] = useState(false);
   const [clarSaving, setClarSaving] = useState(false);
   const [clarErr, setClarErr] = useState("");
@@ -152,7 +155,15 @@ export default function WorkspacePage() {
 
   // DESIGN.md
   const [designMd, setDesignMd] = useState("");
+  const [savedDesignMd, setSavedDesignMd] = useState("");
+  const deferredDesignMd = useDeferredValue(designMd);
   const [designPreset, setDesignPreset] = useState("auto");
+  const [designNotes, setDesignNotes] = useState("");
+  const [designNotesDraft, setDesignNotesDraft] = useState("");
+  const [designNotesOpen, setDesignNotesOpen] = useState(false);
+  const [designNotesSaving, setDesignNotesSaving] = useState(false);
+  const [designPromptInput, setDesignPromptInput] = useState("");
+  const [pinDesignNote, setPinDesignNote] = useState(true);
   const [presetGalleryOpen, setPresetGalleryOpen] = useState(false);
   const [designBusy, setDesignBusy] = useState(false);
   const [designStatus, setDesignStatus] = useState("");
@@ -180,7 +191,8 @@ export default function WorkspacePage() {
   const [newCrOpen, setNewCrOpen] = useState(false);
   const [newCrTitle, setNewCrTitle] = useState("");
   const [newCrPrompt, setNewCrPrompt] = useState("");
-  const [crStreaming, setCrStreaming] = useState(false);
+  const [crStreamingId, setCrStreamingId] = useState<string | null>(null);
+  const crStreaming = crStreamingId !== null;
   const [crBuffer, setCrBuffer] = useState("");
   const [crThink, setCrThink] = useState("");
   const [crMerging, setCrMerging] = useState(false);
@@ -193,6 +205,7 @@ export default function WorkspacePage() {
   }, []);
 
   const dirty = content !== savedContent;
+  const designDirty = designMd !== savedDesignMd;
   const isFinal = project?.status === "final";
   const projectKind = normalizeKind(project?.meta?.kind);
   const designApplicable = projectKind === "new";
@@ -237,6 +250,7 @@ export default function WorkspacePage() {
       if (cRes.ok) {
         const cData = await cRes.json();
         setClarifications(cData.items ?? []);
+        setClarDirty(false);
       }
       if (vRes.ok) {
         const vData = await vRes.json();
@@ -249,6 +263,10 @@ export default function WorkspacePage() {
       if (dRes.ok) {
         const dData = await dRes.json();
         setDesignMd(dData.design_md ?? "");
+        setSavedDesignMd(dData.design_md ?? "");
+        const notes = typeof dData.design_notes === "string" ? dData.design_notes : "";
+        setDesignNotes(notes);
+        setDesignNotesDraft(notes);
         setParentDesignInfo({
           available: Boolean(dData.parent_design_available),
           name: typeof dData.parent_project_name === "string" ? dData.parent_project_name : null,
@@ -280,7 +298,20 @@ export default function WorkspacePage() {
       clarThinkRef.current.scrollTop = clarThinkRef.current.scrollHeight;
   }, [clarThink, clarView]);
 
-  // Autosave PRD manual edit (dengan AbortController, sequence guard, & error handling)
+  // Escape key closes workspace modals cleanly
+  useEffect(() => {
+    if (!newCrOpen && !presetGalleryOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setNewCrOpen(false);
+        setPresetGalleryOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [newCrOpen, presetGalleryOpen]);
+
+  // Autosave PRD manual edit (make_version: false agar tidak membuat versi baru tiap 3.5 detik)
   useEffect(() => {
     if (!dirty || streaming || !prdVersion || isFinal) return;
     const contentSnapshot = content;
@@ -294,7 +325,7 @@ export default function WorkspacePage() {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           signal: ac.signal,
-          body: JSON.stringify({ content_md: contentSnapshot, trigger: "manual_save" }),
+          body: JSON.stringify({ content_md: contentSnapshot, trigger: "manual_save", make_version: false }),
         });
         if (ac.signal.aborted || seq !== saveSeqRef.current) return;
         if (res.ok) {
@@ -320,26 +351,102 @@ export default function WorkspacePage() {
     };
   }, [content, dirty, streaming, prdVersion, isFinal, slug, notify]);
 
-  // Extract Open Questions from active PRD (skip regex scan selama streaming berlangsung)
+  // Extract Open Questions from active PRD (ignore code fences, merged CR blocks, & implementation steps)
   const openQs = useMemo(() => {
     if (streaming || !content.trim()) return [];
-    const matches = Array.from(content.matchAll(/^##\s+(?:(\d+)\.\s+)?(.+)$/gm));
-    if (!matches.length) return [];
-    const last = matches.find((m) => /pertanyaan terbuka|open questions/i.test(m[2])) ?? matches[matches.length - 1];
-    if (/asumsi|assumption/i.test(last[2]) && !/pertanyaan terbuka|open questions/i.test(last[2])) return [];
-    const startIdx = last.index ?? 0;
-    const body = content.slice(startIdx).split(/\r?\n/).slice(1);
+    const lines = content.split(/\r?\n/);
+    let inFence = false;
+    let targetIdx = -1;
+    let targetHeading = "";
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*```/.test(lines[i])) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const hm = lines[i].match(/^##\s+(?:(\d+)\.\s+)?(.+)$/);
+      if (!hm) continue;
+      const hTitle = hm[2].trim();
+      if (/pertanyaan terbuka|open questions/i.test(hTitle)) {
+        targetIdx = i;
+        targetHeading = hTitle;
+      }
+    }
+    if (targetIdx === -1) return [];
+    if (/asumsi|assumption/i.test(targetHeading) && !/pertanyaan terbuka|open questions/i.test(targetHeading)) return [];
+    // Combined section (e.g. feature §11 "Urutan Implementasi, Verifikasi & Pertanyaan Terbuka")
+    // requires "?" so implementation step lists are not misclassified as open questions.
+    const isCombined = /urutan implementasi|implementation order|verifikasi|verification/i.test(targetHeading);
     const qs: string[] = [];
-    for (const line of body) {
-      if (/^##\s+/.test(line)) break;
+    inFence = false;
+    for (let i = targetIdx + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      if (/^##\s+/.test(line) || /^---\s*$/.test(line) || /^>\s*\*\*Merged Change\b/i.test(line)) break;
       const m = line.match(/^\s*\d+[.)]\s+(.+)$/);
-      if (m && !/tidak ada|none\b/i.test(m[1])) qs.push(m[1].trim());
+      if (!m) continue;
+      const text = m[1].trim();
+      if (/tidak ada|none\b/i.test(text)) continue;
+      if (isCombined && !text.includes("?")) continue;
+      qs.push(text);
     }
     return qs;
   }, [content, streaming]);
 
+  // Daftar heading ## kanonik untuk dropdown Regenerasi Satu Section
+  const prdHeadings = useMemo(() => {
+    if (!content.trim()) return [];
+    const out: string[] = [];
+    let inFence = false;
+    for (const line of content.split(/\r?\n/)) {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const m = line.match(/^##\s+(.+)$/);
+      if (m) out.push(m[1].trim());
+    }
+    return out;
+  }, [content]);
+
+  // Support ?stage=design&design_note=... handoff dari Prototype Studio
+  useEffect(() => {
+    const reqStage = searchParams.get("stage");
+    const reqNote = searchParams.get("design_note");
+    if (!project || (!reqStage && !reqNote)) return;
+    if (reqStage === "design") {
+      stageInitRef.current = true;
+      setStage("design");
+    }
+    if (reqNote) {
+      setDesignPromptInput(reqNote);
+    }
+    router.replace(`/projects/${slug}`, { scroll: false });
+  }, [searchParams, project, router, slug]);
+
+  // Support ?print=1 handoff dari Export Desk agar tombol Cetak / PDF mencetak PRD bersih
+  useEffect(() => {
+    if (searchParams.get("print") === "1" && project && content.trim() && !streaming) {
+      setStage("prd");
+      setPrdView("preview");
+      const timer = setTimeout(() => {
+        window.print();
+        router.replace(`/projects/${slug}`, { scroll: false });
+      }, 450);
+      return () => clearTimeout(timer);
+    }
+  }, [searchParams, project, content, streaming, router, slug]);
+
   // Shared SSE runner
   async function runSse(url: string, payload: Record<string, unknown>, label: string, keepExistingOnErr = true) {
+    if (payload.use_clarifications && clarDirty) {
+      await saveClarifications();
+    }
     autosaveAbortRef.current?.abort();
     saveSeqRef.current++;
     abortRef.current?.abort();
@@ -514,8 +621,10 @@ export default function WorkspacePage() {
           answers: clarifications.map((c) => ({ order_no: c.order_no, answer: c.answer ?? "" })),
         }),
       });
-      if (res.ok) notify("ok", "Jawaban klarifikasi tersimpan.");
-      else notify("error", "Gagal menyimpan jawaban.");
+      if (res.ok) {
+        setClarDirty(false);
+        notify("ok", "Jawaban klarifikasi tersimpan.");
+      } else notify("error", "Gagal menyimpan jawaban.");
     } catch {
       notify("error", "Gagal menyimpan jawaban — koneksi ke server terputus.");
     } finally {
@@ -589,13 +698,16 @@ export default function WorkspacePage() {
     }
   }
 
-  async function generateDesignMd() {
+  async function generateDesignMd(opts?: { mode?: "revise" | "fresh"; instruction?: string; saveNotes?: boolean }) {
     if (designBusy) return;
+    const instruction = (opts?.instruction ?? "").trim();
+    const mode = opts?.mode ?? (instruction && designMd.trim() ? "revise" : "fresh");
+    const saveNotes = opts?.saveNotes ?? (Boolean(instruction) && pinDesignNote);
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setDesignBusy(true);
-    setDesignStatus("Menyambung ke model…");
+    setDesignStatus(mode === "revise" ? "Menyambung ke model untuk merevisi DESIGN.md…" : "Menyambung ke model…");
     setDesignThink("");
     setDesignView("think");
     const prev = designMd;
@@ -609,7 +721,13 @@ export default function WorkspacePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
-        body: JSON.stringify({ preset: designPreset }),
+        body: JSON.stringify({
+          preset: designPreset,
+          mode,
+          instruction: instruction || undefined,
+          save_notes: saveNotes,
+          design_notes: designNotes,
+        }),
       });
       if (!res.ok || !res.body) {
         const d = await res.json().catch(() => ({}));
@@ -628,7 +746,7 @@ export default function WorkspacePage() {
           }
           acc += String(ev.text ?? "");
           setDesignMd(acc);
-          setDesignStatus(`Menulis DESIGN.md… ${acc.split(/\s+/).filter(Boolean).length} kata`);
+          setDesignStatus(`${mode === "revise" ? "Merevisi" : "Menulis"} DESIGN.md… ${acc.split(/\s+/).filter(Boolean).length} kata`);
         } else if (ev.type === "warn") {
           setDesignStatus(String(ev.message ?? ""));
         } else if (ev.type === "error") {
@@ -637,7 +755,20 @@ export default function WorkspacePage() {
           done = true;
           const finalMd = String(ev.design_md ?? acc);
           setDesignMd(finalMd);
-          notify("ok", "DESIGN.md berhasil disusun & tersimpan.");
+          setSavedDesignMd(finalMd);
+          if (typeof ev.design_notes === "string") {
+            setDesignNotes(ev.design_notes);
+            setDesignNotesDraft(ev.design_notes);
+          }
+          if (instruction) setDesignPromptInput("");
+          notify(
+            "ok",
+            mode === "revise"
+              ? saveNotes
+                ? "DESIGN.md direvisi & arahan UI dikunci untuk regenerasi berikutnya."
+                : "DESIGN.md berhasil direvisi sesuai prompt."
+              : "DESIGN.md berhasil disusun & tersimpan."
+          );
         }
       });
       if (streamErr) throw new Error(streamErr);
@@ -653,6 +784,31 @@ export default function WorkspacePage() {
     }
   }
 
+  async function saveDesignNotes(nextNotes: string) {
+    if (designNotesSaving) return;
+    setDesignNotesSaving(true);
+    try {
+      const cleaned = nextNotes.trim();
+      const res = await fetch(`/api/projects/${slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ meta: { designNotes: cleaned } }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error ?? "Gagal menyimpan arahan UI terkunci");
+      }
+      setDesignNotes(cleaned);
+      setDesignNotesDraft(cleaned);
+      setDesignNotesOpen(false);
+      notify("ok", cleaned ? "Arahan UI terkunci tersimpan — akan selalu ikut saat generate ulang." : "Arahan UI terkunci dihapus.");
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Gagal menyimpan arahan UI terkunci.");
+    } finally {
+      setDesignNotesSaving(false);
+    }
+  }
+
   async function saveDesignMd() {
     try {
       const res = await fetch(`/api/projects/${slug}/design`, {
@@ -660,8 +816,10 @@ export default function WorkspacePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ design_md: designMd }),
       });
-      if (res.ok) notify("ok", "DESIGN.md tersimpan.");
-      else {
+      if (res.ok) {
+        setSavedDesignMd(designMd);
+        notify("ok", "DESIGN.md tersimpan.");
+      } else {
         const d = await res.json().catch(() => ({}));
         notify("error", d.error ?? "Gagal menyimpan DESIGN.md.");
       }
@@ -898,10 +1056,14 @@ export default function WorkspacePage() {
   }
 
   async function generateCr(cr: ChangeRequestFull) {
+    if (cr.status === "merged_to_baseline") {
+      notify("warn", `${cr.cr_code} sudah digabung ke Master PRD dan terkunci.`);
+      return;
+    }
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    setCrStreaming(true);
+    setCrStreamingId(cr.id);
     setCrBuffer("");
     setCrThink("");
     try {
@@ -939,7 +1101,7 @@ export default function WorkspacePage() {
     } catch (e) {
       if ((e as Error).name !== "AbortError") notify("error", e instanceof Error ? e.message : "Gagal generate Delta PRD");
     } finally {
-      setCrStreaming(false);
+      setCrStreamingId(null);
     }
   }
 
@@ -982,10 +1144,14 @@ export default function WorkspacePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resolve_question: { id: qId, answer, is_resolved: isResolved } }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await loadAll();
-    } catch {
-      notify("error", "Gagal menyimpan status pertanyaan terbuka Delta.");
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
+      if (d.item) {
+        setChanges((prev) => prev.map((c) => (c.id === cr.id ? d.item : c)));
+      }
+      notify("ok", "Jawaban pertanyaan Delta tersimpan.");
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Gagal menyimpan status pertanyaan terbuka Delta.");
     }
   }
 
@@ -1005,7 +1171,16 @@ export default function WorkspacePage() {
 
   // Next Recommended Action logic
   const nextAction = useMemo(() => {
-    if (!project) return null;
+    if (!project || isFinal) return null;
+    const hasBrownfieldContext = Boolean(snapSummary || project.repo_context_at || contractNote.trim());
+    if (projectKind !== "new" && !content.trim() && !hasBrownfieldContext) {
+      return {
+        tone: "info" as const,
+        message: "Langkah 1 brownfield: jalankan Repo Recon atau unggah Snapshot app existing sebelum menulis PRD",
+        label: "Lengkapi Konteks",
+        run: () => setStage("context"),
+      };
+    }
     if (!content.trim() && clarifications.length === 0) {
       return {
         tone: "accent" as const,
@@ -1041,26 +1216,36 @@ export default function WorkspacePage() {
         },
       };
     }
+    if (projectKind === "change") {
+      return {
+        tone: "safe" as const,
+        message: `Delta Change PRD siap (Skor ${metrics?.qualityScore ?? 0}/100) · Ekspor prompt untuk coding agent`,
+        label: "Buka Export",
+        run: () => router.push(`/projects/${slug}/export`),
+      };
+    }
     return {
       tone: "safe" as const,
       message: `Spesifikasi siap (Skor ${metrics?.qualityScore ?? 0}/100) · Lanjut buat prototype atau ekspor bundle`,
       label: "Buka Prototype",
-      run: () => {
-        window.location.href = `/projects/${slug}/prototype`;
-      },
+      run: () => router.push(`/projects/${slug}/prototype`),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, content, clarifications.length, openQs.length, metrics?.qualityScore, designMd, designApplicable, slug]);
+  }, [project, isFinal, projectKind, snapSummary, contractNote, content, clarifications.length, openQs.length, metrics?.qualityScore, designMd, designApplicable, slug, router]);
 
   const extraCommands = useMemo<CommandAction[]>(
     () => [
-      { id: "cmd-gen", label: "Generate PRD", hint: "Streaming SSE", group: "Proyek", onSelect: () => runSse(`/api/projects/${slug}/generate`, { use_clarifications: true }, "Menulis PRD") },
+      ...(isFinal || streaming || designBusy || crStreaming
+        ? []
+        : [{ id: "cmd-gen", label: "Generate PRD", hint: "Streaming SSE", group: "Proyek", onSelect: () => runSse(`/api/projects/${slug}/generate`, { use_clarifications: true }, "Menulis PRD") }]),
       { id: "cmd-new-cr", label: "Tambah Change Request Delta (1→N)", group: "Delta", onSelect: () => setNewCrOpen(true) },
       { id: "cmd-preflight", label: "Jalankan Pre-Flight Contradiction Check", group: "Validasi", onSelect: runPreflight },
+      { id: "cmd-proto", label: "Buka Prototype Studio", group: "Navigasi", onSelect: () => router.push(`/projects/${slug}/prototype`) },
+      { id: "cmd-export", label: "Buka Export & Agent Handoff", group: "Navigasi", onSelect: () => router.push(`/projects/${slug}/export`) },
       { id: "cmd-copy-prompt", label: "Copy Agent Prompt (ringkas)", group: "Export", onSelect: copyAgentPrompt },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [slug, stage, activeCr?.id, activeCr?.delta_prd_markdown, project?.name]
+    [slug, stage, activeCr?.id, activeCr?.delta_prd_markdown, project?.name, isFinal, streaming, designBusy, crStreaming, router]
   );
 
   const snapSecretWarnings = useMemo(() => detectSecrets(snapText), [snapText]);
@@ -1114,7 +1299,7 @@ export default function WorkspacePage() {
         }
       />
 
-      {nextAction && !streaming && !clarBusy && !clarSaving && (
+      {nextAction && !streaming && !clarBusy && !clarSaving && !designBusy && !crStreaming && (
         <NextActionBar
           message={nextAction.message}
           actionLabel={nextAction.label}
@@ -1173,9 +1358,9 @@ export default function WorkspacePage() {
           {stage === "delta" && activeCr ? (
             <DeltaView
               cr={activeCr}
-              streaming={crStreaming}
-              streamBuffer={crBuffer}
-              thinking={crThink}
+              streaming={crStreamingId === activeCr.id}
+              streamBuffer={crStreamingId === activeCr.id ? crBuffer : ""}
+              thinking={crStreamingId === activeCr.id ? crThink : ""}
               onGenerate={() => generateCr(activeCr)}
               onStop={() => abortRef.current?.abort()}
               onMerge={() => mergeCr(activeCr)}
@@ -1413,9 +1598,15 @@ export default function WorkspacePage() {
                     {clarBusy && (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: "var(--accent-primary)" }} strokeWidth={1.75} />
                     )}
-                    <span className="truncate">
+                    <span className="truncate flex-1">
                       {clarBusy ? clarStatus || "Menyusun pertanyaan klarifikasi…" : "Riwayat reasoning generate pertanyaan klarifikasi"}
                     </span>
+                    {clarBusy && (
+                      <button type="button" onClick={() => abortRef.current?.abort()} className="sc-btn !py-0.5 !px-2 text-[11px]">
+                        <Square className="w-2.5 h-2.5" strokeWidth={2} />
+                        Stop
+                      </button>
+                    )}
                   </div>
                   <pre
                     ref={clarThinkRef}
@@ -1465,6 +1656,7 @@ export default function WorkspacePage() {
                                 key={o.label}
                                 type="button"
                                 onClick={() => {
+                                  setClarDirty(true);
                                   setClarifications((prev) =>
                                     prev.map((it) => {
                                       if (it.order_no !== c.order_no) return it;
@@ -1493,7 +1685,10 @@ export default function WorkspacePage() {
                       ) : null}
                       <input
                         value={c.answer ?? ""}
-                        onChange={(e) => setClarifications((prev) => prev.map((it) => (it.order_no === c.order_no ? { ...it, answer: e.target.value } : it)))}
+                        onChange={(e) => {
+                          setClarDirty(true);
+                          setClarifications((prev) => prev.map((it) => (it.order_no === c.order_no ? { ...it, answer: e.target.value } : it)));
+                        }}
                         placeholder="Jawaban kustom (kosong → [asumsi])…"
                         className="sc-input !ml-9 !w-[calc(100%-2.25rem)] text-[12.5px]"
                       />
@@ -1528,9 +1723,26 @@ export default function WorkspacePage() {
                   </span>
                 </div>
                 {openQs.length === 0 ? (
-                  <div className="flex items-center gap-2 text-[13px]" style={{ color: "var(--safe-ink)" }}>
-                    <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
-                    Tidak ada pertanyaan terbuka — seluruh keputusan sudah terkunci.
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 text-[13px]" style={{ color: "var(--safe-ink)" }}>
+                      <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
+                      Tidak ada pertanyaan terbuka — seluruh keputusan sudah terkunci.
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={runPreflight} disabled={preflightBusy || !content.trim()} className="sc-btn !py-1.5 text-[12.5px]">
+                        {preflightBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} /> : <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                        {preflightBusy ? "Memeriksa…" : "Jalankan Pre-Flight Check"}
+                      </button>
+                      {designApplicable ? (
+                        <button type="button" onClick={() => setStage("design")} className="sc-btn sc-btn-primary !py-1.5 text-[12.5px]">
+                          Lanjut ke DESIGN.md →
+                        </button>
+                      ) : (
+                        <Link href={`/projects/${slug}/export`} className="sc-btn sc-btn-primary !py-1.5 text-[12.5px]">
+                          Lanjut ke Export &amp; Tasks →
+                        </Link>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <>
@@ -1539,7 +1751,7 @@ export default function WorkspacePage() {
                         <li key={i}>{q}</li>
                       ))}
                     </ol>
-                    <button type="button" onClick={openOpenQuestionsModal} disabled={streaming} className="sc-btn sc-btn-primary">
+                    <button type="button" onClick={openOpenQuestionsModal} disabled={streaming || isFinal} className="sc-btn sc-btn-primary">
                       <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
                       Jawab Pertanyaan &amp; Revisi PRD
                     </button>
@@ -1553,11 +1765,20 @@ export default function WorkspacePage() {
                   Perbaiki satu bagian spesifik tanpa mengubah seluruh dokumen.
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <input value={regenSection} onChange={(e) => setRegenSection(e.target.value)} placeholder="mis. 7. Fitur atau Struktur Data" className="sc-input flex-1 min-w-[180px]" />
+                  {prdHeadings.length > 0 ? (
+                    <select value={regenSection} onChange={(e) => setRegenSection(e.target.value)} className="sc-input flex-1 min-w-[200px]">
+                      <option value="">Pilih section…</option>
+                      {prdHeadings.map((h) => (
+                        <option key={h} value={h}>{h}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input value={regenSection} onChange={(e) => setRegenSection(e.target.value)} placeholder="mis. 7. Fitur atau Struktur Data" className="sc-input flex-1 min-w-[180px]" />
+                  )}
                   <input value={regenNote} onChange={(e) => setRegenNote(e.target.value)} placeholder="Instruksi perbaikan…" className="sc-input flex-1 min-w-[200px]" />
                   <button
                     type="button"
-                    disabled={streaming || !regenSection.trim()}
+                    disabled={streaming || isFinal || !regenSection.trim()}
                     onClick={() =>
                       runSse(`/api/projects/${slug}/sections/regenerate`, { section_heading: regenSection, instruction: regenNote }, `Regen ${regenSection}`)
                     }
@@ -1622,14 +1843,20 @@ export default function WorkspacePage() {
                     {DESIGN_PRESETS.find((p) => p.id === designPreset)?.label ?? designPreset}
                   </span>
                 </button>
-                <button type="button" onClick={generateDesignMd} disabled={designBusy || !content.trim()} className="sc-btn sc-btn-primary !py-1.5 text-[12.5px]">
+                <button type="button" onClick={() => generateDesignMd({ mode: "fresh" })} disabled={designBusy || !content.trim()} className="sc-btn sc-btn-primary !py-1.5 text-[12.5px]">
                   {designBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} /> : <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />}
                   {designBusy ? "Menyusun…" : designMd ? "Regenerasi DESIGN.md" : "Generate DESIGN.md"}
                 </button>
                 <button type="button" onClick={saveDesignMd} disabled={!designMd.trim() || designBusy} className="sc-btn !py-1.5 text-[12.5px]">
                   <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  Simpan
+                  {designDirty ? "Simpan*" : "Simpan"}
                 </button>
+                {designBusy && (
+                  <button type="button" onClick={() => abortRef.current?.abort()} className="sc-btn !py-1.5 text-[12.5px]" style={{ color: "var(--danger-ink)", borderColor: "var(--danger-ink)" }}>
+                    <Square className="w-3 h-3" strokeWidth={2} />
+                    Stop
+                  </button>
+                )}
                 <Link href={`/projects/${slug}/prototype`} className="sc-btn !py-1.5 text-[12.5px]">
                   Buka Prototype Studio
                   <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -1639,6 +1866,103 @@ export default function WorkspacePage() {
                   <button type="button" className={designView === "edit" ? "on" : ""} onClick={() => setDesignView("edit")}>Edit</button>
                   <button type="button" className={designView === "think" ? "on" : ""} onClick={() => setDesignView("think")}>Thinking</button>
                 </div>
+              </div>
+
+              {/* Prompt Revisi DESIGN.md + Arahan UI Terkunci */}
+              <div className="px-5 py-2.5 border-b space-y-2" style={{ background: "var(--bg-subtle)", borderColor: "var(--border-default)" }}>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!designPromptInput.trim() || designBusy || !content.trim()) return;
+                    generateDesignMd({
+                      mode: designMd.trim() ? "revise" : "fresh",
+                      instruction: designPromptInput.trim(),
+                      saveNotes: pinDesignNote,
+                    });
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    value={designPromptInput}
+                    onChange={(e) => setDesignPromptInput(e.target.value)}
+                    disabled={designBusy}
+                    placeholder="Prompt penyesuaian DESIGN.md (mis. ubah sidebar jadi topbar, aksen hijau emerald, kartu lebih padat)…"
+                    className="sc-input flex-1 min-w-[240px] !py-1.5 text-[12.5px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={designBusy || !content.trim() || !designPromptInput.trim()}
+                    className="sc-btn sc-btn-info !py-1.5 text-[12.5px]"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    {designMd.trim() ? "Revisi via Prompt" : "Generate dengan Arahan"}
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none" style={{ color: "var(--ink-secondary)" }}>
+                    <input
+                      type="checkbox"
+                      checked={pinDesignNote}
+                      onChange={(e) => setPinDesignNote(e.target.checked)}
+                    />
+                    <span>Kunci arahan ini agar tidak reset saat ganti model / tema / regenerate</span>
+                  </label>
+
+                  <div className="flex items-center gap-2">
+                    {designNotes.trim() && (
+                      <span className="sc-tag !text-[10.5px] inline-flex items-center gap-1" style={{ background: "var(--safe-soft)", color: "var(--safe-ink)" }}>
+                        <Lock className="w-2.5 h-2.5" strokeWidth={2} />
+                        {designNotes.split(/\r?\n/).filter((l) => l.trim()).length} arahan terkunci
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesignNotesDraft(designNotes);
+                        setDesignNotesOpen((v) => !v);
+                      }}
+                      className="font-mono text-[11px] hover:underline"
+                      style={{ color: "var(--accent-primary)" }}
+                    >
+                      {designNotesOpen ? "Tutup Arahan" : designNotes.trim() ? "Edit Arahan Terkunci" : "+ Tambah Arahan Permanen"}
+                    </button>
+                  </div>
+                </div>
+
+                {designNotesOpen && (
+                  <div className="pt-1 space-y-1.5">
+                    <textarea
+                      rows={3}
+                      value={designNotesDraft}
+                      onChange={(e) => setDesignNotesDraft(e.target.value)}
+                      placeholder={"- Gunakan navigasi atas (topbar), bukan sidebar\n- Warna tombol utama hijau emerald #0F5132\n- Kepadatan tabel compact untuk kasir desktop"}
+                      className="sc-input font-mono text-[11.5px]"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      {designNotes.trim() && (
+                        <button
+                          type="button"
+                          disabled={designNotesSaving}
+                          onClick={() => saveDesignNotes("")}
+                          className="sc-btn !py-1 !px-2.5 text-[11.5px]"
+                          style={{ color: "var(--danger-ink)" }}
+                        >
+                          Hapus Semua
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={designNotesSaving}
+                        onClick={() => saveDesignNotes(designNotesDraft)}
+                        className="sc-btn sc-btn-primary !py-1 !px-2.5 text-[11.5px]"
+                      >
+                        <Save className="w-3 h-3" strokeWidth={1.6} />
+                        {designNotesSaving ? "Menyimpan…" : "Simpan Arahan"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
               {designBusy && (
                 <div
@@ -1653,7 +1977,7 @@ export default function WorkspacePage() {
               )}
               <div className="flex-1 overflow-y-auto">
                 {designView === "preview" ? (
-                  <MarkdownPreview content={designMd} streaming={designBusy} emptyMessage="Belum ada DESIGN.md — pilih preset arah visual lalu klik Generate DESIGN.md." />
+                  <MarkdownPreview content={deferredDesignMd} streaming={designBusy} emptyMessage="Belum ada DESIGN.md — pilih preset arah visual lalu klik Generate DESIGN.md." />
                 ) : designView === "edit" ? (
                   <textarea value={designMd} onChange={(e) => setDesignMd(e.target.value)} className="w-full h-full min-h-[70vh] p-6 bg-transparent font-mono text-[12.5px] leading-relaxed outline-none resize-none" />
                 ) : (
@@ -1689,10 +2013,10 @@ export default function WorkspacePage() {
                 <div className="flex items-center gap-1.5 ml-auto">
                   <button
                     type="button"
-                    disabled={streaming || !content.trim()}
+                    disabled={streaming || isFinal || !content.trim()}
                     onClick={() => runSse(`/api/projects/${slug}/translate`, { target_language: prdLang === "id" ? "en" : "id" }, `Translate ke ${prdLang === "id" ? "EN" : "ID"}`)}
                     className="sc-btn !py-1 !px-2 text-[12px]"
-                    title="Terjemahkan ID ↔ EN"
+                    title={isFinal ? "PRD sudah dikunci Final" : "Terjemahkan ID ↔ EN"}
                   >
                     <Languages className="w-3.5 h-3.5" strokeWidth={1.5} />
                     {prdLang === "id" ? "EN" : "ID"}
@@ -1780,7 +2104,7 @@ export default function WorkspacePage() {
                       <select value={diffSel.v2} onChange={(e) => setDiffSel((s) => ({ ...s, v2: Number(e.target.value) }))} className="sc-input !w-auto !py-1">
                         {versions.map((v) => <option key={v.version_no} value={v.version_no}>v{v.version_no}</option>)}
                       </select>
-                      <button type="button" onClick={runDiff} disabled={diffBusy} className="sc-btn !py-1">
+                      <button type="button" onClick={runDiff} disabled={diffBusy || versions.length < 2} className="sc-btn !py-1">
                         {diffBusy && <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />}
                         {diffBusy ? "Membandingkan…" : "Bandingkan"}
                       </button>
@@ -1832,26 +2156,38 @@ export default function WorkspacePage() {
           mustNotChange={stage === "delta" && activeCr ? activeCr.must_not_change : project.must_not_change}
           onAddMnc={async (rule) => {
             if (stage === "delta" && activeCr) {
-              const next = [...activeCr.must_not_change, rule];
-              await fetch(`/api/projects/${slug}/changes/${activeCr.id}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ must_not_change: next }),
-              });
-              await loadAll();
+              try {
+                const next = [...activeCr.must_not_change, rule];
+                const res = await fetch(`/api/projects/${slug}/changes/${activeCr.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ must_not_change: next }),
+                });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
+                if (d.item) setChanges((prev) => prev.map((c) => (c.id === activeCr.id ? d.item : c)));
+              } catch (e) {
+                notify("error", e instanceof Error ? e.message : "Gagal menambah aturan Must Not Change Delta.");
+              }
             } else {
               await updateMustNotChange([...project.must_not_change, rule]);
             }
           }}
           onRemoveMnc={async (idx) => {
             if (stage === "delta" && activeCr) {
-              const next = activeCr.must_not_change.filter((_, i) => i !== idx);
-              await fetch(`/api/projects/${slug}/changes/${activeCr.id}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ must_not_change: next }),
-              });
-              await loadAll();
+              try {
+                const next = activeCr.must_not_change.filter((_, i) => i !== idx);
+                const res = await fetch(`/api/projects/${slug}/changes/${activeCr.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ must_not_change: next }),
+                });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
+                if (d.item) setChanges((prev) => prev.map((c) => (c.id === activeCr.id ? d.item : c)));
+              } catch (e) {
+                notify("error", e instanceof Error ? e.message : "Gagal menghapus aturan Must Not Change Delta.");
+              }
             } else {
               await updateMustNotChange(project.must_not_change.filter((_, i) => i !== idx));
             }

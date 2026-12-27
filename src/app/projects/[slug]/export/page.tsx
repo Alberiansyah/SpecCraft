@@ -20,49 +20,80 @@ export default function ExportDeskPage() {
   const [protoCount, setProtoCount] = useState(0);
   const [mncCount, setMncCount] = useState(0);
   const [prompts, setPrompts] = useState<{ compact: string; full: string }>({ compact: "", full: "" });
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [loadingFull, setLoadingFull] = useState(false);
   const [promptMode, setPromptMode] = useState<PromptMode>("compact");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    fetch(`/api/projects/${slug}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!d) return;
+    let active = true;
+    setLoading(true);
+    setLoadError(null);
+
+    Promise.all([
+      fetch(`/api/projects/${slug}`).then(async (r) => {
+        if (!r.ok) {
+          const err = await r.json().catch(() => ({}));
+          throw new Error(err.error ?? `Gagal memuat proyek (HTTP ${r.status})`);
+        }
+        return r.json();
+      }),
+      fetch(`/api/projects/${slug}/agent-prompt?mode=raw`).then((r) => (r.ok ? r.text() : "")).catch(() => ""),
+    ])
+      .then(([d, compact]) => {
+        if (!active) return;
+        const projKind: "new" | "feature" | "change" = d.project.design_applicable
+          ? "new"
+          : d.project.meta?.kind === "change"
+            ? "change"
+            : "feature";
         setProjectName(d.project.name);
         setVersionNo(d.latest_prd?.version_no ?? null);
-        setKind(d.project.design_applicable ? "new" : d.project.meta?.kind === "change" ? "change" : "feature");
+        setKind(projKind);
         setHasDesign(Boolean(d.project.design_applicable && d.project.design_md));
         setChangeCount(d.project.change_count ?? 0);
         setProtoCount(d.project.prototype_count ?? 0);
         setMncCount((d.project.must_not_change ?? []).length);
+        setPrompts({ compact, full: "" });
+
+        if (projKind !== "new") {
+          fetch(`/api/projects/${slug}/design`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((dd) => {
+              if (!active || !dd) return;
+              setParentDesignAvailable(Boolean(dd.parent_design_available));
+              setParentDesignName(typeof dd.parent_project_name === "string" ? dd.parent_project_name : null);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch((e) => {
+        if (!active) return;
+        setLoadError(e instanceof Error ? e.message : "Gagal memuat halaman export.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
 
-    fetch(`/api/projects/${slug}/design`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!d) return;
-        setParentDesignAvailable(Boolean(d.parent_design_available));
-        setParentDesignName(typeof d.parent_project_name === "string" ? d.parent_project_name : null);
-      })
-      .catch(() => {});
-
-    fetch(`/api/projects/${slug}/agent-prompt?mode=raw`)
-      .then((r) => (r.ok ? r.text() : ""))
-      .then((compact) => setPrompts({ compact, full: "" }))
-      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [slug]);
 
   async function switchPromptMode(mode: PromptMode) {
     setPromptMode(mode);
+    setActionError(null);
     if (mode === "full" && !prompts.full && !loadingFull) {
       setLoadingFull(true);
       try {
         const res = await fetch(`/api/projects/${slug}/agent-prompt?mode=raw&embed=1`);
-        if (res.ok) {
-          const full = await res.text();
-          setPrompts((prev) => ({ ...prev, full }));
-        }
+        if (!res.ok) throw new Error(`Gagal memuat prompt lengkap (HTTP ${res.status})`);
+        const full = await res.text();
+        setPrompts((prev) => ({ ...prev, full }));
+      } catch (e) {
+        setActionError(e instanceof Error ? e.message : "Gagal memuat prompt lengkap.");
       } finally {
         setLoadingFull(false);
       }
@@ -73,9 +104,14 @@ export default function ExportDeskPage() {
 
   async function copyPrompt() {
     if (!activePrompt) return;
-    await navigator.clipboard.writeText(activePrompt);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    setActionError(null);
+    try {
+      await navigator.clipboard.writeText(activePrompt);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setActionError("Tidak bisa menyalin ke clipboard — blok teks lalu tekan Ctrl+C.");
+    }
   }
 
   const bundle = "docs/spec";
@@ -129,11 +165,19 @@ export default function ExportDeskPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 no-print">
-            <button type="button" onClick={() => window.print()} className="sc-btn">
+            <Link
+              href={`/projects/${slug}?print=1`}
+              className={`sc-btn ${versionNo ? "" : "pointer-events-none opacity-45"}`}
+              title={versionNo ? "Buka PRD Preview untuk cetak / simpan PDF" : "Generate PRD terlebih dahulu"}
+            >
               <Printer className="w-3.5 h-3.5" strokeWidth={1.5} />
-              Cetak / PDF
-            </button>
-            <a href={`/api/projects/${slug}/export?mode=commit&filename=PRD`} className="sc-btn">
+              Cetak / PDF PRD
+            </Link>
+            <a
+              href={`/api/projects/${slug}/export?mode=commit&filename=PRD`}
+              aria-disabled={!versionNo}
+              className={`sc-btn ${versionNo ? "" : "pointer-events-none opacity-45"}`}
+            >
               <FileText className="w-3.5 h-3.5" strokeWidth={1.5} />
               PRD.md
             </a>
@@ -143,17 +187,39 @@ export default function ExportDeskPage() {
                 DESIGN.md
               </a>
             )}
-            <a href={`/api/projects/${slug}/export?mode=tasks`} className="sc-btn">
+            <a
+              href={`/api/projects/${slug}/export?mode=tasks`}
+              aria-disabled={!versionNo}
+              className={`sc-btn ${versionNo ? "" : "pointer-events-none opacity-45"}`}
+            >
               <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
               tasks.md
             </a>
-            <a href={`/api/projects/${slug}/export?mode=zip`} className="sc-btn sc-btn-primary">
+            <a
+              href={`/api/projects/${slug}/export?mode=zip`}
+              className={`sc-btn sc-btn-primary ${versionNo || hasDesign || changeCount > 0 || protoCount > 0 ? "" : "pointer-events-none opacity-45"}`}
+            >
               <FileArchive className="w-3.5 h-3.5" strokeWidth={1.5} />
               Download .ZIP Bundle
             </a>
           </div>
         </div>
 
+        {(loadError || actionError) && (
+          <div
+            className="px-4 py-2.5 rounded-ctl border text-[13px]"
+            style={{ background: "var(--danger-soft)", borderColor: "var(--danger-ink)", color: "var(--danger-ink)" }}
+            role="alert"
+          >
+            {loadError || actionError}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="sc-panel p-8 text-[13px]" style={{ color: "var(--ink-muted)" }}>
+            Memuat paket export…
+          </div>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] gap-5">
           {/* Bundle Checklist */}
           <div className="sc-panel p-5 space-y-3 self-start">
@@ -227,6 +293,7 @@ export default function ExportDeskPage() {
             </pre>
           </div>
         </div>
+        )}
       </main>
     </div>
   );

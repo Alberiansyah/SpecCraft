@@ -10,9 +10,10 @@ import { validateDesignMd } from "@/lib/validate";
 
 export const maxDuration = 300;
 
-/** Cek DESIGN.md memuat 8 section bernomor (1..8) sesuai struktur wajib di prompt. */
+/** Cek DESIGN.md memuat 8 section bernomor (1..8) di luar fenced code block. */
 function designDocComplete(md: string): boolean {
-  const nums = new Set(Array.from(md.matchAll(/^##\s+(\d+)[.)]?\s+/gm)).map((m) => Number(m[1])));
+  const stripped = md.replace(/```[\s\S]*?```/g, "");
+  const nums = new Set(Array.from(stripped.matchAll(/^##\s+(\d+)[.)]?\s+/gm)).map((m) => Number(m[1])));
   return [1, 2, 3, 4, 5, 6, 7, 8].every((n) => nums.has(n));
 }
 
@@ -51,31 +52,81 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
 
   const body = await req.json().catch(() => ({}));
   const preset = typeof body.preset === "string" ? body.preset : project.meta?.designPreset ?? "auto";
-  if (typeof body.preset === "string" && body.preset !== project.meta?.designPreset) {
-    db.update(projects)
-      .set({ meta: { ...(project.meta ?? {}), designPreset: body.preset }, updatedAt: Date.now() })
-      .where(eq(projects.id, project.id))
-      .run();
+  const instruction = typeof body.instruction === "string" ? body.instruction.trim().slice(0, 3000) : "";
+  const existingDesign = project.designMd?.trim() ?? "";
+  const mode: "revise" | "fresh" =
+    body.mode === "fresh"
+      ? "fresh"
+      : body.mode === "revise"
+        ? existingDesign
+          ? "revise"
+          : "fresh"
+        : instruction && existingDesign
+          ? "revise"
+          : "fresh";
+  const saveNotes = body.save_notes === true;
+
+  let effectiveNotes: string =
+    typeof body.design_notes === "string"
+      ? body.design_notes.trim().slice(0, 4000)
+      : (project.meta?.designNotes ?? "").trim();
+
+  if (saveNotes && instruction) {
+    const bullet = `- ${instruction}`;
+    const alreadyExists = effectiveNotes
+      .split(/\r?\n/)
+      .some((line: string) => line.replace(/^[-*]\s*/, "").trim().toLowerCase() === instruction.toLowerCase());
+    if (!alreadyExists) {
+      effectiveNotes = (effectiveNotes ? `${effectiveNotes}\n${bullet}` : bullet).slice(0, 4000);
+    }
   }
 
-  const parentProj = project.sourceProjectId
-    ? db.select().from(projects).where(eq(projects.id, project.sourceProjectId)).get()
-    : null;
-  const parentDesignCtx =
-    kind !== "new" && parentProj?.designMd?.trim()
-      ? `\n\nDESIGN.md Produk Induk (${parentProj.name}) — selaraskan token, tipografi, & pola shell:\n${parentProj.designMd.trim()}`
-      : "";
+  // Persist preset dan arahan UI permanen secara atomik agar tidak menimpa key meta lain
+  const metaChanged =
+    (typeof body.preset === "string" && body.preset !== project.meta?.designPreset) ||
+    effectiveNotes !== (project.meta?.designNotes ?? "").trim();
+  if (metaChanged) {
+    db.transaction((tx) => {
+      const fresh = tx.select({ meta: projects.meta }).from(projects).where(eq(projects.id, project.id)).get();
+      const nextMeta = { ...(fresh?.meta ?? {}) };
+      if (typeof body.preset === "string") nextMeta.designPreset = body.preset;
+      nextMeta.designNotes = effectiveNotes;
+      tx.update(projects).set({ meta: nextMeta, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+    });
+  }
+
+  const notesBlock = effectiveNotes
+    ? `\n\nARAHAN & PREFERENSI UI PERMANEN USER (WAJIB DIPATUHI — menang atas default preset bila ada benturan, dan JANGAN dihapus/di-reset saat ganti model atau tema):\n${effectiveNotes}`
+    : "";
 
   const cfg = getLlmConfig();
   // Streaming supaya model reasoning tidak terpotong timeout non-streaming & user melihat progres.
   const maxTokens = Math.min(cfg.maxTokens, 32000);
   const system = designPrompt(project.outputLanguage, preset);
-  const user = `Nama produk: ${project.name}
+  const user =
+    mode === "revise" && existingDesign
+      ? `Nama produk: ${project.name}
+Jenis PRD: ${kind}
+Target user: ${project.meta?.targetUser ?? "(tidak disebut)"}
+Platform: ${project.meta?.platform ?? "(lihat PRD)"}${notesBlock}
+
+MODE: REVISI DESIGN.md YANG SUDAH ADA
+INSTRUKSI PENYESUAIAN USER (WAJIB diterapkan konsisten ke seluruh section yang relevan — tokens CSS, tipografi, layout, blueprint halaman, komponen, dan state):
+${instruction || "Selaraskan DESIGN.md saat ini dengan preset arah visual & arahan permanen user di atas."}
+
+DESIGN.md SAAT INI (pertahankan keputusan baik yang tidak bertentangan dengan instruksi revisi/arahan user):
+${existingDesign}
+
+PRD terbaru (v${latest.versionNo}) sebagai referensi fitur & halaman:
+${latest.contentMd}
+
+Keluarkan dokumen DESIGN.md lengkap hasil revisi dengan tepat 8 section bernomor (## 1. s/d ## 8.).`
+      : `Nama produk: ${project.name}
 Jenis PRD: ${kind}
 Target user: ${project.meta?.targetUser ?? "(tidak disebut)"}
 Platform: ${project.meta?.platform ?? "(lihat PRD)"}
 Ide / cakupan:
-${project.ideaRaw}${parentDesignCtx}
+${project.ideaRaw}${notesBlock}${instruction ? `\n\nINSTRUKSI TAMBAHAN USER (WAJIB diterapkan):\n${instruction}` : ""}
 
 PRD terbaru (v${latest.versionNo}):
 ${latest.contentMd}
@@ -132,16 +183,18 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
         let continuations = 0;
 
         while (
-          !designDocComplete(content) &&
+          (!designDocComplete(content) || finish === "length") &&
           content.trim().length >= 200 &&
           continuations < 2 &&
-          finish === "length" &&
           !req.signal.aborted
         ) {
           continuations++;
           send({
             type: "warn",
-            message: `DESIGN.md belum utuh (output terpotong max_tokens) — meminta lanjutan #${continuations}…`,
+            message:
+              finish === "length"
+                ? `DESIGN.md terpotong (max_tokens) — meminta lanjutan #${continuations}…`
+                : `DESIGN.md belum utuh — meminta lanjutan #${continuations}…`,
           });
           const tail = content.slice(-3000);
           const contRes = await fetch(`${cfg.baseUrl}/chat/completions`, {
@@ -182,7 +235,10 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
           usage = mergeUsage(usage, cont.usage);
           finish = cont.finish;
           if (!cont.content.trim()) break;
-          content += cont.content.replace(/^\s*\n+/, "");
+          const chunk = cont.content.replace(/^\s*\n+/, "");
+          const startsBlock = /^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\||```)/.test(chunk);
+          const endsWithNewline = /\n\s*$/.test(content);
+          content += startsBlock && !endsWithNewline ? `\n\n${chunk}` : chunk;
         }
 
         if (req.signal.aborted) return;
@@ -211,6 +267,8 @@ Hasilkan dokumen DESIGN.md lengkap 8 section sesuai instruksi system.`;
         send({
           type: "done",
           design_md: md,
+          design_notes: effectiveNotes,
+          mode,
           model: cfg.model,
           generated_at: now,
           validations: validateDesignMd(md),
@@ -296,6 +354,7 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
       : null;
   return NextResponse.json({
     design_md: ownDesign,
+    design_notes: designApplicable ? (project.meta?.designNotes ?? "") : "",
     model: designApplicable ? project.designMdModel : null,
     generated_at: designApplicable ? project.designMdAt : null,
     validations: ownDesign ? validateDesignMd(ownDesign) : [],

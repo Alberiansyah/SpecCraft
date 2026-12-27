@@ -68,7 +68,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
 
   // pasangkan hasil ke pertanyaan input berdasarkan "no" (fallback: urutan)
   const items = questions.map((q: { no: number; text: string }, i: number) => {
-    const found = arr.find((x) => Number(x.no) === q.no) ?? arr[i];
+    const found = arr.find((x) => x && typeof x === "object" && Number(x.no) === q.no) ?? (arr[i] && typeof arr[i] === "object" ? arr[i] : null);
     if (!found) return { no: q.no, question: q.text, type: "text" as const, context_note: null, options: [] };
     const { type, options } = normalizeQ(found);
     return {

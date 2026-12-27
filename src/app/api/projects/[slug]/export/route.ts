@@ -21,14 +21,14 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
   const kind = normalizeKind(project.meta?.kind);
 
   const latest = await latestVersion(project.id);
-  const crs = db.select().from(changeRequests).where(eq(changeRequests.projectId, project.id)).all();
-  const protos = db.select().from(pagePrototypes).where(eq(pagePrototypes.projectId, project.id)).all();
 
   if (mode === "zip") {
+    const crs = db.select().from(changeRequests).where(eq(changeRequests.projectId, project.id)).all();
+    const protos = db.select().from(pagePrototypes).where(eq(pagePrototypes.projectId, project.id)).all();
     const zip = new JSZip();
     const date = latest ? new Date(latest.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
     const frontmatter = latest
-      ? `---\nname: ${project.name}\nslug: ${project.slug}\nversion: ${latest.versionNo}\ndate: ${date}\nlanguage: ${latest.language}\nstatus: ${project.status}\nmodel: ${latest.model ?? "-"}\n---\n\n`
+      ? `---\nname: ${JSON.stringify(project.name)}\nslug: ${JSON.stringify(project.slug)}\nversion: ${latest.versionNo}\ndate: ${date}\nlanguage: ${latest.language}\nstatus: ${project.status}\nmodel: ${JSON.stringify(latest.model ?? "-")}\n---\n\n`
       : "";
 
     // DESIGN.md milik proyek hanya untuk kind new (greenfield/clone). feature/change memakai kontrak visual repo.
@@ -36,7 +36,12 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
     const parentProj =
       kind !== "new" && project.sourceProjectId
         ? db
-            .select({ name: projects.name, designMd: projects.designMd })
+            .select({
+              name: projects.name,
+              designMd: projects.designMd,
+              mustNotChangeJson: projects.mustNotChangeJson,
+              meta: projects.meta,
+            })
             .from(projects)
             .where(eq(projects.id, project.sourceProjectId))
             .get()
@@ -78,11 +83,14 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
       zip.file(`${BUNDLE_DIR}/PARENT_DESIGN.md`, parentDesign);
     }
 
-    if (project.meta?.snapshotSummary?.trim()) {
-      zip.file(`${BUNDLE_DIR}/BASELINE_SNAPSHOT.md`, project.meta.snapshotSummary);
+    const snapshotSummary = project.meta?.snapshotSummary?.trim() || parentProj?.meta?.snapshotSummary?.trim() || "";
+    if (snapshotSummary) {
+      zip.file(`${BUNDLE_DIR}/BASELINE_SNAPSHOT.md`, snapshotSummary);
     }
 
-    const mnc = project.mustNotChangeJson ?? [];
+    const mnc = Array.from(
+      new Set([...(parentProj?.mustNotChangeJson ?? []), ...(project.mustNotChangeJson ?? [])])
+    );
     if (mnc.length) {
       zip.file(
         `${BUNDLE_DIR}/MUST_NOT_CHANGE.md`,
@@ -203,13 +211,13 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
   const date = new Date(latest.createdAt).toISOString().slice(0, 10);
   const frontmatter = [
     "---",
-    `name: ${project.name}`,
-    `slug: ${project.slug}`,
+    `name: ${JSON.stringify(project.name)}`,
+    `slug: ${JSON.stringify(project.slug)}`,
     `version: ${latest.versionNo}`,
     `date: ${date}`,
     `language: ${latest.language}`,
     `status: ${project.status}`,
-    `model: ${latest.model ?? "-"}`,
+    `model: ${JSON.stringify(latest.model ?? "-")}`,
     "---",
     "",
   ].join("\n");

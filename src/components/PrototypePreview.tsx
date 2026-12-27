@@ -83,10 +83,12 @@ function CanvasStage({
 
   const measureRef = useRef<HTMLIFrameElement>(null);
   const roRef = useRef<ResizeObserver | null>(null);
+  const userAdjustedRef = useRef(false);
 
   useEffect(() => {
     setContentH(FRAME_SIZE[viewport].h);
-  }, [viewport]);
+    userAdjustedRef.current = false;
+  }, [viewport, html]);
 
   const readHeight = useCallback(() => {
     const doc = measureRef.current?.contentDocument;
@@ -140,9 +142,10 @@ function CanvasStage({
     });
   }, [applyView, frameW, frameH, fullscreen]);
 
-  // Saat mount / ganti viewport / konten selesai diukur / buka fullscreen:
-  // pas-kan seluruh artboard ke tengah supaya semua komponen terlihat.
+  // Saat mount / ganti viewport / konten berubah / buka fullscreen:
+  // pas-kan seluruh artboard ke tengah — tetapi jangan timpa zoom/pan manual user saat ResizeObserver update.
   useEffect(() => {
+    if (userAdjustedRef.current) return;
     const id = requestAnimationFrame(() => fitView());
     return () => cancelAnimationFrame(id);
   }, [fitView]);
@@ -155,6 +158,7 @@ function CanvasStage({
       const target = e.target as HTMLElement | null;
       if (target?.closest?.("[data-canvas-controls]")) return;
       e.preventDefault();
+      userAdjustedRef.current = true;
       const cur = viewRef.current;
       if (e.ctrlKey || e.metaKey) {
         const rect = el.getBoundingClientRect();
@@ -194,6 +198,7 @@ function CanvasStage({
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const p = panRef.current;
     if (!p || p.pointerId !== e.pointerId) return;
+    userAdjustedRef.current = true;
     applyView({
       ...viewRef.current,
       x: p.originX + (e.clientX - p.startX),
@@ -586,7 +591,7 @@ export default function PrototypePreview({
           canvasMode === "roam" ? (
             <CanvasStage html={docHtml} viewport={viewport} title={title} />
           ) : (
-            <ScrollStage html={docHtml} viewport={viewport} title={title} />
+            <ScrollStage html={html} viewport={viewport} title={title} />
           )
         ) : (
           <pre
@@ -633,7 +638,7 @@ export default function PrototypePreview({
           {canvasMode === "roam" ? (
             <CanvasStage html={docHtml} viewport={viewport} fullscreen title={title} />
           ) : (
-            <ScrollStage html={docHtml} viewport={viewport} fullscreen title={title} />
+            <ScrollStage html={html} viewport={viewport} fullscreen title={title} />
           )}
         </div>
       )}

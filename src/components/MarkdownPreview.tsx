@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "./ThemeProvider";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+let lastMermaidTheme: string | null = null;
 
 export function headingAnchorId(rawHeading: string): string {
   const num = rawHeading.match(/^(\d+)\./);
@@ -18,8 +20,12 @@ export function headingAnchorId(rawHeading: string): string {
 }
 
 function inlineHtml(s: string): string {
-  return esc(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
+  const codeTokens: string[] = [];
+  const withPlaceholders = esc(s).replace(/`([^`]+)`/g, (_m, code: string) => {
+    const idx = codeTokens.push(`<code>${code}</code>`) - 1;
+    return `\u0000CODE${idx}\u0000`;
+  });
+  const styled = withPlaceholders
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(
       /\[(asumsi|assumption|locked)\]/gi,
@@ -38,6 +44,7 @@ function inlineHtml(s: string): string {
           p === "P0" ? "var(--danger-soft)" : p === "P1" ? "var(--warn-soft)" : "var(--bg-subtle)"
         };color:${p === "P0" ? "var(--danger-ink)" : p === "P1" ? "var(--warn-ink)" : "var(--ink-secondary)"}">${p}</span>`
     );
+  return styled.replace(/\u0000CODE(\d+)\u0000/g, (_m, i: string) => codeTokens[Number(i)] ?? "");
 }
 
 type Segment = { kind: "html"; html: string } | { kind: "mermaid"; code: string; id: number };
@@ -61,7 +68,16 @@ function parseMarkdownSegments(src: string): Segment[] {
     if (/^#{1,4}\s/.test(t)) {
       const lvl = Math.min(4, t.match(/^#+/)![0].length);
       const raw = t.replace(/^#+\s*/, "");
-      const aid = headingAnchorId(raw);
+      // Emit id="sec-N" hanya untuk heading level 2 agar tidak duplikat dengan ### 1. ...
+      const aid =
+        lvl === 2
+          ? headingAnchorId(raw)
+          : `h-${raw
+              .toLowerCase()
+              .replace(/[^a-z0-9\s-]/g, "")
+              .trim()
+              .replace(/\s+/g, "-")
+              .slice(0, 48) || "section"}`;
       htmlBuf.push(`<h${lvl} id="${esc(aid)}">${inlineHtml(raw)}</h${lvl}>`);
       i++;
       continue;
@@ -174,16 +190,20 @@ function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean
   useEffect(() => {
     if (streaming || !code.trim()) return;
     let cancelled = false;
-    (async () => {
+    const timer = window.setTimeout(async () => {
       try {
         const mermaid = (await import("mermaid")).default;
-        mermaid.initialize({
-          startOnLoad: false,
-          theme: theme === "dark" ? "dark" : "neutral",
-          securityLevel: "strict",
-          suppressErrorRendering: true,
-          fontFamily: "Plus Jakarta Sans, ui-sans-serif, sans-serif",
-        });
+        const mTheme = theme === "dark" ? "dark" : "neutral";
+        if (lastMermaidTheme !== mTheme) {
+          mermaid.initialize({
+            startOnLoad: false,
+            theme: mTheme,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            fontFamily: "Plus Jakarta Sans, ui-sans-serif, sans-serif",
+          });
+          lastMermaidTheme = mTheme;
+        }
         const renderId = `${idRef.current}-${Date.now()}`;
         const res = await mermaid.render(renderId, normalizeMermaidSource(code));
         if (!cancelled) {
@@ -197,9 +217,10 @@ function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean
           setErr(msg.split(/\r?\n/)[0]);
         }
       }
-    })();
+    }, 250);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [code, streaming, theme]);
 
@@ -242,7 +263,7 @@ function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean
   );
 }
 
-export default function MarkdownPreview({
+const MarkdownPreview = memo(function MarkdownPreview({
   content,
   streaming,
   emptyMessage,
@@ -273,4 +294,6 @@ export default function MarkdownPreview({
       {streaming && <span className="sc-stream-caret" aria-hidden />}
     </div>
   );
-}
+});
+
+export default MarkdownPreview;

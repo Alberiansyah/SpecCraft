@@ -338,18 +338,24 @@ export function stripPrototypeHtmlOutput(raw: string): string {
   return sanitizePrototypeHtml(s);
 }
 
-/** Buang script, event handler inline, URL javascript:, serta elemen embed berbahaya. */
+/** Buang script, event handler inline, URL berbahaya, serta elemen embed berbahaya (multi-pass sampai stabil). */
 export function sanitizePrototypeHtml(input: string): string {
   let html = input;
-  html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "");
-  html = html.replace(/<script\b[^>]*\/?>/gi, "");
-  html = html.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  html = html.replace(/\b(?:javascript|vbscript)\s*:/gi, "blocked:");
-  html = html.replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, "");
-  html = html.replace(/<iframe\b[^>]*\/?>/gi, "");
-  html = html.replace(/<(?:object|embed|base)\b[^>]*>[\s\S]*?<\/(?:object|embed|base)\s*>/gi, "");
-  html = html.replace(/<(?:object|embed|base)\b[^>]*\/?>/gi, "");
-  html = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, "");
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = html;
+    html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "");
+    html = html.replace(/<script\b[^>]*\/?>/gi, "");
+    html = html.replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, "");
+    html = html.replace(/<iframe\b[^>]*\/?>/gi, "");
+    html = html.replace(/<(?:object|embed|base)\b[^>]*>[\s\S]*?<\/(?:object|embed|base)\s*>/gi, "");
+    html = html.replace(/<(?:object|embed|base)\b[^>]*\/?>/gi, "");
+    html = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, "");
+    html = html.replace(/([\s/'"`])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "$1");
+    html = html.replace(/(?:j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t|v\s*b\s*s\s*c\s*r\s*i\s*p\s*t)\s*:/gi, "blocked:");
+    html = html.replace(/&#x?0*(?:106|6a);/gi, "");
+    html = html.replace(/data\s*:\s*text\/html/gi, "blocked:");
+    if (html === prev) break;
+  }
   return html.trim();
 }
 

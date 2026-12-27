@@ -75,16 +75,36 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
         const usage = result.usage;
         // ganti hanya section terpilih di dokumen (hormati CRLF & abaikan # di dalam fenced code block)
         const lines = src.contentMd.split(/\r?\n/);
-        const cleanHeadingInput = sectionHeading.replace(/^#+\s*/, "").replace(/^\d+[.)]?\s+/, "").trim();
+        const reqNumMatch = sectionHeading.match(/^\s*(?:#+\s*)?(\d+)[.)]/);
+        const reqNum = reqNumMatch ? Number(reqNumMatch[1]) : null;
+        const cleanHeadingInput = sectionHeading.replace(/^#+\s*/, "").replace(/^\d+[.)]?\s*/, "").trim();
         const searchKey = cleanHeadingInput.toLowerCase().split(/[(&]/)[0].trim();
+        if (!reqNum && !searchKey) {
+          throw new Error(`Nama section "${sectionHeading}" tidak valid — pilih heading section yang lengkap.`);
+        }
         let inFence = false;
         let secIdx = -1;
-        for (let i = 0; i < lines.length; i++) {
-          if (/^\s*```/.test(lines[i])) { inFence = !inFence; continue; }
-          if (inFence) continue;
-          if (lines[i].startsWith("## ") && lines[i].toLowerCase().includes(searchKey)) {
-            secIdx = i;
-            break;
+        // 1) Prioritas utama: cocok nomor section persis (mis. "## 7.")
+        if (reqNum !== null) {
+          for (let i = 0; i < lines.length; i++) {
+            if (/^\s*```/.test(lines[i])) { inFence = !inFence; continue; }
+            if (inFence) continue;
+            if (new RegExp(`^##\\s+${reqNum}\\.`).test(lines[i])) {
+              secIdx = i;
+              break;
+            }
+          }
+        }
+        // 2) Fallback: cocok nama heading yang tidak kosong
+        if (secIdx === -1 && searchKey) {
+          inFence = false;
+          for (let i = 0; i < lines.length; i++) {
+            if (/^\s*```/.test(lines[i])) { inFence = !inFence; continue; }
+            if (inFence) continue;
+            if (lines[i].startsWith("## ") && lines[i].toLowerCase().includes(searchKey)) {
+              secIdx = i;
+              break;
+            }
           }
         }
         if (secIdx === -1) throw new Error(`Section "${sectionHeading}" tidak ditemukan di PRD aktif`);
@@ -98,8 +118,8 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
             break;
           }
         }
-        const number = lines[secIdx].match(/^##\s+(\d+)\./)?.[1];
-        const headingLine = number ? `## ${number}. ${cleanHeadingInput}` : `## ${cleanHeadingInput}`;
+        // Pertahankan heading kanonik asli agar validasi struktur PRD tetap aman
+        const headingLine = lines[secIdx].trim();
         // Buang heading duplikat jika model tetap menyertakannya di baris pertama
         const strippedBody = content.replace(/^##\s+[^\r\n]+\r?\n+/, "").trim();
         const newSection = [headingLine, "", strippedBody, ""];

@@ -48,8 +48,14 @@ export default function QuestionModal({
     if (!open) {
       setOtherDraft({});
       setOtherActive({});
+      return;
     }
-  }, [open]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -192,9 +198,19 @@ export default function QuestionModal({
                       <button
                         type="button"
                         onClick={() => {
-                          setOtherActive((prev) => ({ ...prev, [item.key]: !customOpen }));
-                          if (!customOpen && otherDraft[item.key]) {
-                            onChangeAnswer(item.key, otherDraft[item.key]);
+                          const nextOpen = !customOpen;
+                          setOtherActive((prev) => ({ ...prev, [item.key]: nextOpen }));
+                          const draftVal = (otherDraft[item.key] ?? "").trim();
+                          if (item.type === "multi") {
+                            const base = multiVals.filter((x) => item.options.some((o) => o.label === x));
+                            onChangeAnswer(
+                              item.key,
+                              nextOpen && draftVal ? [...base, draftVal].join(", ") : base.join(", ")
+                            );
+                          } else if (nextOpen && draftVal) {
+                            onChangeAnswer(item.key, draftVal);
+                          } else if (!nextOpen && draftVal && item.answer === draftVal) {
+                            onChangeAnswer(item.key, "");
                           }
                         }}
                         className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] rounded-ctl border border-dashed transition-colors"

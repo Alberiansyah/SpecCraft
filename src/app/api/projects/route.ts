@@ -25,13 +25,28 @@ export async function GET(req: NextRequest) {
   if (status) conds.push(eq(projects.status, status));
   if (q) conds.push(or(like(projects.name, `%${q}%`), like(projects.ideaRaw, `%${q}%`)));
   const rows = db
-    .select()
+    .select({
+      id: projects.id,
+      slug: projects.slug,
+      name: projects.name,
+      status: projects.status,
+      outputLanguage: projects.outputLanguage,
+      updatedAt: projects.updatedAt,
+      ideaSnippet: sql<string>`substr(${projects.ideaRaw}, 1, 140)`,
+      sourceProjectId: projects.sourceProjectId,
+      meta: projects.meta,
+      cloneOptions: projects.cloneOptions,
+      hasDesignMd: sql<number>`CASE WHEN length(trim(coalesce(${projects.designMd}, ''))) > 0 THEN 1 ELSE 0 END`,
+      mustNotChangeJson: projects.mustNotChangeJson,
+      exportCountPaste: projects.exportCountPaste,
+      exportCountCommit: projects.exportCountCommit,
+    })
     .from(projects)
     .where(conds.length ? and(...conds) : undefined)
     .orderBy(desc(projects.updatedAt))
     .all();
 
-  // Info PRD terakhir per proyek via SQL aggregation (tanpa load seluruh rows prd_versions)
+  // Info PRD terakhir per proyek via SQL aggregation + join tuple (tanpa load seluruh rows prd_versions)
   const ids = rows.map((r) => r.id);
   const prdInfo = new Map<string, { versionNo: number; language: string; trigger: string; count: number }>();
   if (ids.length) {
@@ -45,26 +60,31 @@ export async function GET(req: NextRequest) {
       .where(inArray(prdVersions.projectId, ids))
       .groupBy(prdVersions.projectId)
       .all();
-    const latestPairs = new Map(agg.map((a) => [a.projectId, a]));
-    const latestRows = db
-      .select({
-        projectId: prdVersions.projectId,
-        versionNo: prdVersions.versionNo,
-        language: prdVersions.language,
-        trigger: prdVersions.trigger,
-      })
-      .from(prdVersions)
-      .where(inArray(prdVersions.projectId, ids))
-      .all();
-    for (const v of latestRows) {
-      const a = latestPairs.get(v.projectId);
-      if (a && v.versionNo === Number(a.maxVer)) {
-        prdInfo.set(v.projectId, {
-          versionNo: v.versionNo,
-          language: v.language,
-          trigger: v.trigger,
-          count: Number(a.cnt),
-        });
+    const pairClauses = agg.map((a) =>
+      and(eq(prdVersions.projectId, a.projectId), eq(prdVersions.versionNo, Number(a.maxVer)))
+    );
+    const aggByProject = new Map(agg.map((a) => [a.projectId, a]));
+    if (pairClauses.length) {
+      const latestRows = db
+        .select({
+          projectId: prdVersions.projectId,
+          versionNo: prdVersions.versionNo,
+          language: prdVersions.language,
+          trigger: prdVersions.trigger,
+        })
+        .from(prdVersions)
+        .where(or(...pairClauses))
+        .all();
+      for (const v of latestRows) {
+        const a = aggByProject.get(v.projectId);
+        if (a) {
+          prdInfo.set(v.projectId, {
+            versionNo: v.versionNo,
+            language: v.language,
+            trigger: v.trigger,
+            count: Number(a.cnt),
+          });
+        }
       }
     }
   }
@@ -80,11 +100,11 @@ export async function GET(req: NextRequest) {
         status: r.status,
         output_language: r.outputLanguage,
         updated_at: r.updatedAt,
-        idea_snippet: r.ideaRaw.slice(0, 140),
+        idea_snippet: r.ideaSnippet,
         source_project_id: r.sourceProjectId,
         kind,
         is_clone: Boolean(r.cloneOptions),
-        has_design_md: kind === "new" && Boolean(r.designMd),
+        has_design_md: kind === "new" && r.hasDesignMd === 1,
         design_preset: r.meta?.designPreset ?? null,
         latest_prd_version_no: prd?.versionNo ?? null,
         latest_prd_language: prd?.language ?? null,

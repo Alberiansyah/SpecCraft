@@ -76,7 +76,10 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       triggerDetail: `dari v${row.versionNo}`,
       model: row.model,
     });
-    return NextResponse.json({ new_version_no: saved.versionNo });
+    if (row.language && row.language !== project.outputLanguage) {
+      db.update(projects).set({ outputLanguage: row.language, updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();
+    }
+    return NextResponse.json({ new_version_no: saved.versionNo, language: row.language });
   }
 
   return NextResponse.json({ error: "action tidak dikenal" }, { status: 400 });

@@ -9,9 +9,23 @@ const SECRET_RULES: { label: string; re: RegExp }[] = [
   { label: "API key sk-...", re: /\bsk-[A-Za-z0-9_-]{16,}\b/g },
   { label: "GitHub token", re: /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g },
   { label: "AWS Access Key", re: /\bAKIA[0-9A-Z]{16}\b/g },
-  { label: "Private Key Block", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
+  {
+    label: "Private Key Block",
+    re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  },
+  {
+    label: "Truncated Private Key Block",
+    re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{0,4000}/g,
+  },
   { label: "Env password/secret assignment", re: /\b[A-Z0-9_]*(?:PASSWORD|SECRET|API_KEY|PRIVATE_KEY|TOKEN|DATABASE_URL)\s*=\s*["']?[^\s"']{6,}/g },
 ];
+
+/** Escape tag penutup agar konten repo/snapshot tidak bisa keluar dari sandbox XML prompt. */
+export function escapeUntrustedTag(text: string): string {
+  return text
+    .replace(/<\/untrusted_repo_context>/gi, "<\\/untrusted_repo_context>")
+    .replace(/<\/repo_contract_data>/gi, "<\\/repo_contract_data>");
+}
 
 /** Deteksi dini kemungkinan kredensial/secret di teks upload/paste user (client & server). */
 export function detectSecrets(input: string): SecretWarning[] {
@@ -90,7 +104,10 @@ export function baselineExtractorPrompt(
 ): { system: string; user: string } {
   const en = lang === "en";
   const packed = snapshots
-    .map((s) => `### [${s.snapshotType}] ${s.fileName}\n\`\`\`\n${redactSecrets(s.rawContent).slice(0, 18000)}\n\`\`\``)
+    .map(
+      (s) =>
+        `### [${s.snapshotType}] ${escapeUntrustedTag(s.fileName)}\n\`\`\`\n${escapeUntrustedTag(redactSecrets(s.rawContent).slice(0, 18000))}\n\`\`\``
+    )
     .join("\n\n");
 
   const system = en

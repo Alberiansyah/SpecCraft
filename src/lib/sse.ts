@@ -49,6 +49,9 @@ export async function pumpStream(
     } catch {}
   };
 
+  if (!upstream.body) {
+    throw new Error("Respons stream upstream kosong (tanpa body).");
+  }
   for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
     buf += dec.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
     let i;

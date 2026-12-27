@@ -50,6 +50,9 @@ export function TopNav({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        // Jangan rebut focus bila modal lain sedang terbuka
+        const hasOtherModal = document.querySelector('[aria-modal="true"]:not([aria-label="Command Palette"])');
+        if (hasOtherModal) return;
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
@@ -74,6 +77,42 @@ export function TopNav({
               SpecCraft
             </span>
           </Link>
+
+          <nav className="flex sm:hidden items-center gap-0.5" aria-label="Navigasi mobile">
+            <Link
+              href="/"
+              className="p-1.5 rounded-ctl"
+              aria-label="Workspace"
+              style={{
+                color: active === "dashboard" ? "var(--ink-primary)" : "var(--ink-secondary)",
+                background: active === "dashboard" ? "var(--bg-subtle)" : "transparent",
+              }}
+            >
+              <LayoutGrid className="w-4 h-4" strokeWidth={1.5} />
+            </Link>
+            <Link
+              href="/templates"
+              className="p-1.5 rounded-ctl"
+              aria-label="Template PRD"
+              style={{
+                color: active === "templates" ? "var(--ink-primary)" : "var(--ink-secondary)",
+                background: active === "templates" ? "var(--bg-subtle)" : "transparent",
+              }}
+            >
+              <BookTemplate className="w-4 h-4" strokeWidth={1.5} />
+            </Link>
+            <Link
+              href="/settings"
+              className="p-1.5 rounded-ctl"
+              aria-label="Pengaturan"
+              style={{
+                color: active === "settings" ? "var(--ink-primary)" : "var(--ink-secondary)",
+                background: active === "settings" ? "var(--bg-subtle)" : "transparent",
+              }}
+            >
+              <Settings className="w-4 h-4" strokeWidth={1.5} />
+            </Link>
+          </nav>
 
           <nav className="hidden sm:flex items-center gap-1" aria-label="Navigasi utama">
             <Link

@@ -117,6 +117,9 @@ export async function PATCH(req: NextRequest, ctx: { params: { slug: string } })
     for (const k of ["targetUser", "platform", "notes", "contractNote", "designPreset"]) {
       if (typeof incoming[k] === "string") merged[k] = incoming[k];
     }
+    if (typeof incoming.designNotes === "string") {
+      merged.designNotes = incoming.designNotes.trim().slice(0, 4000);
+    }
     if (incoming.kind === "new" || incoming.kind === "feature" || incoming.kind === "change") {
       merged.kind = incoming.kind;
     }

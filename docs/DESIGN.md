@@ -248,7 +248,7 @@ Saat user klik `[+ Proyek Baru]`, muncul 2 kartu besar berdampingan:
   - `02 Klarifikasi AI` *(5 Q&A ★ rekomendasi; opsional)*
   - `03 PRD & Diff` *(Editor Markdown / Preview / Versi / Translate ID↔EN)*
   - `04 Validasi & Open Q` *(Skor 0–100 + Pre-Flight Check + open questions)*
-  - `05 DESIGN.md & UI` *(hanya tampil untuk `kind: "new"`: token anti-slop + 10 preset + generate streaming)*. Untuk `feature`/`change`, tahap ini disembunyikan; kontrak visual mengikuti repo target dan `PARENT_DESIGN.md` (jika ada) hanya referensi read-only.
+  - `05 DESIGN.md & UI` *(untuk `kind: "new"`: token anti-slop + 81 preset arah visual (8 kategori × 10 + Otomatis) + generate streaming)*. Untuk `feature`/`change`, tahap `05` tampil sebagai **`Kontrak Visual`** yang menampilkan aturan kontrak visual repo target + referensi `PARENT_DESIGN.md` read-only bila tersedia (tanpa generate `DESIGN.md` baru).
   - `06 Export & Tasks` *(link ke halaman Export)* + link `↗ Prototype Studio` *(`/projects/[slug]/prototype`)*.
   - Sub-daftar **Iterasi Delta (1→N)**: `Tambah Fitur Baru` / `[+ Fitur / CR Baru]` + daftar `CR-001`, `CR-002` dengan dot status risiko.
 - **Center Canvas:**
